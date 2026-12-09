@@ -1,0 +1,816 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>注文くん</title>
+<style>
+:root{
+  --text:#1d1d1f; --sub:#6e6e73; --line:#d2d2d7; --bg:#f5f5f7; --blue:#0071e3; --red:#d70015;
+  --ui-font:-apple-system,BlinkMacSystemFont,"SF Pro JP","Hiragino Sans","Hiragino Kaku Gothic ProN","BIZ UDPGothic","Yu Gothic UI","Meiryo",sans-serif;
+  /* 印刷は等幅のMSゴシック固定（全角=1em・半角=0.5emで文字幅が環境に左右されない）。
+     Noto Sans Mono CJK JP は同じ字幅の検証用代替（Windowsでは使われない） */
+  --print-font:"MS Gothic","ＭＳ ゴシック","Noto Sans Mono CJK JP",monospace;
+}
+*{box-sizing:border-box}
+body{margin:0;font-family:var(--ui-font);color:var(--text);background:var(--bg);font-size:14px}
+button,input,select,textarea{font:inherit;color:inherit}
+header.app{position:sticky;top:0;z-index:20;display:flex;align-items:center;gap:24px;padding:10px 24px;
+  background:rgba(255,255,255,.72);backdrop-filter:saturate(180%) blur(20px);-webkit-backdrop-filter:saturate(180%) blur(20px);border-bottom:1px solid rgba(0,0,0,.08)}
+header.app h1{font-size:17px;margin:0;font-weight:600}
+nav.tabs{display:flex;gap:4px}
+nav.tabs button{border:0;background:none;padding:6px 14px;border-radius:980px;cursor:pointer;color:var(--sub)}
+nav.tabs button.on{background:var(--text);color:#fff}
+header.app .right{margin-left:auto;display:flex;gap:8px;align-items:center;font-size:12px;color:var(--sub)}
+main{max-width:1180px;margin:0 auto;padding:24px}
+.card{background:#fff;border-radius:18px;padding:20px 24px;margin-bottom:16px;box-shadow:0 1px 2px rgba(0,0,0,.04)}
+.card h2{font-size:15px;margin:0 0 14px;font-weight:600}
+.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px 20px}
+label.f{display:flex;flex-direction:column;gap:6px;font-size:12px;color:var(--sub)}
+label.f .hint{color:var(--text);font-size:13px;min-height:18px}
+input,select,textarea{border:1px solid var(--line);border-radius:10px;padding:8px 10px;background:#fff;width:100%;outline:none}
+input:focus,select:focus,textarea:focus{border-color:var(--blue);box-shadow:0 0 0 3px rgba(0,113,227,.15)}
+textarea{resize:vertical;min-height:38px;line-height:1.4}
+.err{border-color:var(--red)!important;background:#fff5f5}
+table.form{width:100%;border-collapse:separate;border-spacing:6px 6px;margin:0 -6px}
+table.form th{font-size:12px;color:var(--sub);font-weight:500;text-align:left;padding:0 2px}
+table.form td{vertical-align:top}
+table.form td.no{color:var(--sub);font-size:12px;padding-top:10px;text-align:center;width:22px}
+.btns{display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap}
+.btn{border:0;border-radius:980px;padding:9px 20px;cursor:pointer;background:#e8e8ed;color:var(--text);font-weight:500;white-space:nowrap}
+.btn.primary{background:var(--blue);color:#fff}
+.btn.small{padding:5px 12px;font-size:12px}
+.btn:disabled{opacity:.5;cursor:default}
+.banner{background:#eaf3ff;color:#06c;border-radius:12px;padding:10px 14px;margin-bottom:16px;display:none;align-items:center;gap:12px}
+.banner.show{display:flex}
+.banner .btn{margin-left:auto}
+.readonly{padding:8px 10px;border-radius:10px;background:var(--bg);min-height:38px;font-size:13px;color:var(--text)}
+table.list{width:100%;border-collapse:collapse;font-size:13px}
+table.list th{text-align:left;font-weight:500;color:var(--sub);font-size:12px;border-bottom:1px solid var(--line);padding:8px 6px}
+table.list td{border-bottom:1px solid #ececf0;padding:8px 6px;vertical-align:middle}
+table.list td.ops{white-space:nowrap;text-align:right}
+.muted{color:var(--sub);font-size:12px}
+.hidden{display:none!important}
+.overlay{position:fixed;inset:0;z-index:50;background:rgba(245,245,247,.85);backdrop-filter:blur(8px);display:flex;align-items:center;justify-content:center}
+.login{background:#fff;border-radius:18px;padding:28px;width:340px;box-shadow:0 10px 40px rgba(0,0,0,.08)}
+.login h2{margin:0 0 6px;font-size:19px}
+.login p{margin:0 0 16px;color:var(--sub);font-size:13px}
+.login .btn{width:100%;margin-top:12px}
+.login .msg{color:var(--red);font-size:12px;min-height:16px;margin-top:8px}
+#busy{z-index:70;background:rgba(255,255,255,.5)}
+#busy div{background:#1d1d1f;color:#fff;border-radius:12px;padding:12px 20px;font-size:13px}
+#toast{position:fixed;left:50%;bottom:28px;transform:translateX(-50%);background:#1d1d1f;color:#fff;padding:10px 18px;border-radius:12px;font-size:13px;z-index:80;opacity:0;transition:opacity .2s;pointer-events:none;max-width:80vw;white-space:pre-wrap}
+#toast.show{opacity:1}
+
+/* ===== 印刷プレビュー ===== */
+#preview{position:fixed;inset:0;z-index:40;background:#e8e8ed;overflow:auto;display:none}
+#preview.show{display:block}
+#preview .toolbar{position:sticky;top:0;z-index:2;display:flex;gap:10px;align-items:center;padding:10px 24px;background:rgba(255,255,255,.8);backdrop-filter:blur(20px);border-bottom:1px solid rgba(0,0,0,.08)}
+#preview .toolbar .info{font-size:13px;color:var(--sub);margin-right:auto}
+#pages{padding:24px 0 48px}
+
+/* ===== 注文書（A4） ===== */
+.page{position:relative;width:210mm;height:296mm;margin:0 auto 24px;background:#fff;box-shadow:0 2px 12px rgba(0,0,0,.12);overflow:hidden;
+  font-family:var(--print-font);color:#000;font-size:12pt;line-height:1.3}
+.page .content{position:absolute;left:15mm;top:15mm;width:180mm}
+.page .pno{position:absolute;left:0;right:0;bottom:8mm;text-align:center;font-size:10pt}
+#measure{position:absolute;left:-10000px;top:0;width:180mm;visibility:hidden;font-family:var(--print-font);color:#000;font-size:12pt;line-height:1.3}
+.blk{display:flow-root}
+.po-title{text-align:center;font-size:20pt;font-weight:700;letter-spacing:.6em;padding-left:.6em}
+.po-date{text-align:right;font-size:14pt;padding-top:3mm}
+.po-parties{display:flex;justify-content:space-between;align-items:flex-start;padding-top:3mm}
+.po-to{width:92mm}
+.po-to .co{font-size:14pt;border-bottom:1px solid #000;padding-bottom:1mm}
+.po-to .ps{font-size:14pt;padding-left:6mm;padding-top:1mm}
+.po-from{width:78mm;font-size:12pt;padding-top:8mm}
+.fit1{white-space:nowrap;overflow:hidden}
+.fit1.wrap{white-space:pre-wrap;overflow-wrap:anywhere}
+.po-greet{padding-top:5mm;padding-bottom:2mm}
+table.po{width:180mm;border-collapse:collapse;table-layout:fixed}
+table.po th,table.po td{border:1px solid #000;padding:1.2mm 1.2mm;vertical-align:middle}
+table.po{border:1.5px solid #000}
+table.po th{font-weight:400;text-align:center;font-size:12pt;white-space:nowrap;padding-left:.5mm;padding-right:.5mm}
+table.po td .cv{white-space:pre-wrap;overflow-wrap:anywhere}
+table.po td.c-dest{text-align:center;font-size:14pt}
+table.po td.c-date,table.po td.c-qty{text-align:center}
+.po-cont{display:flex;justify-content:space-between;align-items:baseline;border-bottom:1px solid #000;padding-bottom:1.5mm;margin-bottom:3mm}
+.po-cont .t{font-size:14pt;font-weight:700}
+.po-cont .s{font-size:11pt}
+.tail-label{padding-top:5mm;padding-bottom:1mm}
+.tail-dest{display:flex;gap:3mm;padding-top:1.5mm}
+.tail-dest .l{width:8mm;text-align:center;font-size:14pt;border:1px solid #000;height:8mm;line-height:8mm;flex:none}
+.tail-dest .d{flex:1;white-space:pre-wrap;overflow-wrap:anywhere}
+.tail-note{padding-top:5mm}
+.tail-note .b{border:1px solid #000;min-height:14mm;padding:2mm 3mm;margin-top:1mm;white-space:pre-wrap;overflow-wrap:anywhere}
+
+@page{size:A4 portrait;margin:0}
+@media print{
+  html,body{background:#fff;margin:0}
+  body>*:not(#preview){display:none!important}
+  #preview{position:static;display:block!important;overflow:visible;background:none}
+  #preview .toolbar{display:none}
+  #pages{padding:0}
+  .page{margin:0;box-shadow:none;break-after:page}
+  .page:last-child{break-after:auto}
+}
+@media (max-width:900px){.grid{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+
+<header class="app">
+  <h1>注文くん</h1>
+  <nav class="tabs">
+    <button data-tab="input" class="on">注文書作成</button>
+    <button data-tab="history">履歴</button>
+  </nav>
+  <div class="right">
+    <span id="modeLabel"></span>
+    <button class="btn small" id="btnReload">マスタ再読込</button>
+  </div>
+</header>
+
+<main>
+  <!-- 入力 -->
+  <section id="tab-input">
+    <div class="banner" id="copyBanner"><span id="copyText"></span><button class="btn small" id="btnCopyClear">解除</button></div>
+    <div class="card">
+      <h2>宛先・発注元</h2>
+      <div class="grid">
+        <label class="f">発行日
+          <input type="date" id="issueDate">
+          <span class="hint" id="issueWareki"></span>
+        </label>
+        <label class="f">仕入先
+          <select id="supplier"></select>
+          <span class="hint" id="supplierPersons"></span>
+        </label>
+        <label class="f">発注担当
+          <select id="staff"></select>
+          <span class="hint" id="staffInfo"></span>
+        </label>
+      </div>
+    </div>
+    <div class="card">
+      <h2>注文明細 <span class="muted">（入力した行だけ印刷。品名・数量・納品先は必須）</span></h2>
+      <table class="form">
+        <colgroup><col style="width:22px"><col style="width:12%"><col style="width:22%"><col style="width:15%"><col style="width:15%"><col style="width:13%"><col style="width:10%"><col style="width:13%"></colgroup>
+        <thead><tr><th></th><th>商品コード</th><th>品名</th><th>数量</th><th>備考</th><th>納品希望日</th><th>時間帯</th><th>納品先</th></tr></thead>
+        <tbody id="lines"></tbody>
+      </table>
+      <datalist id="slotList"></datalist>
+    </div>
+    <div class="card">
+      <h2>特記事項</h2>
+      <textarea id="note" rows="3"></textarea>
+    </div>
+    <div class="btns">
+      <button class="btn" id="btnClear">クリア</button>
+      <button class="btn" id="btnPreview">プレビュー</button>
+      <button class="btn primary" id="btnPrint">保存して印刷</button>
+    </div>
+    <p class="muted" style="text-align:right" id="savedInfo"></p>
+  </section>
+
+  <!-- 履歴 -->
+  <section id="tab-history" class="hidden">
+    <div class="card">
+      <h2>検索</h2>
+      <div class="grid" style="grid-template-columns:repeat(5,minmax(0,1fr)) auto;align-items:end">
+        <label class="f">発行日（から）<input type="date" id="hFrom"></label>
+        <label class="f">発行日（まで）<input type="date" id="hTo"></label>
+        <label class="f">仕入先<select id="hSupplier"></select></label>
+        <label class="f">品名（部分一致）<input id="hItem"></label>
+        <label class="f">商品コード（部分一致）<input id="hCode"></label>
+        <button class="btn primary" id="btnSearch">検索</button>
+      </div>
+    </div>
+    <div class="card">
+      <table class="list">
+        <thead><tr><th>内部ID</th><th>発行日</th><th>仕入先</th><th>発注担当</th><th>品名（1行目）</th><th>保存日時</th><th></th></tr></thead>
+        <tbody id="hRows"><tr><td colspan="7" class="muted">検索してください</td></tr></tbody>
+      </table>
+      <p class="muted" id="hCount"></p>
+    </div>
+  </section>
+</main>
+
+<!-- 印刷プレビュー -->
+<div id="preview">
+  <div class="toolbar">
+    <span class="info" id="pvInfo"></span>
+    <button class="btn" id="pvClose">閉じる</button>
+    <button class="btn primary" id="pvPrint">印刷</button>
+  </div>
+  <div id="pages"></div>
+</div>
+<div id="measure"></div>
+
+<!-- パスコード -->
+<div class="overlay hidden" id="login">
+  <div class="login">
+    <h2>注文くん</h2>
+    <p>パスコードを入力してください</p>
+    <input type="password" id="passcode" autocomplete="current-password">
+    <button class="btn primary" id="btnLogin">ログイン</button>
+    <div class="msg" id="loginMsg"></div>
+  </div>
+</div>
+<div class="overlay hidden" id="busy"><div>処理中…</div></div>
+<div id="toast"></div>
+
+<script>
+'use strict';
+/* ===================== 設定 ===================== */
+// GASのデプロイURL（/exec）。空のままだとモック（動作確認用・保存はブラウザ内のみ）で動く
+const GAS_URL = '';
+const MOCK = !GAS_URL || new URLSearchParams(location.search).has('mock');
+const TOKEN_KEY = 'chumonkun_token';
+const MAX_LINES = 5;
+const PAGE_H_MM = 266;          // 印字領域の高さ（297 - 上15 - 下15 - 余裕1）
+const MM = 96 / 25.4;           // 1mm = px
+const FIT = { base: 12, min: 10, step: 0.5, lines: 3 };
+
+/* ===================== 小物 ===================== */
+const $ = id => document.getElementById(id);
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+function h(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined && text !== null) e.textContent = text;
+  return e;
+}
+function toast(msg, ms = 2600) {
+  const t = $('toast'); t.textContent = msg; t.classList.add('show');
+  clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.remove('show'), ms);
+}
+function busy(on) { $('busy').classList.toggle('hidden', !on); }
+function todayIso() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+const store = {
+  get(k) { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} },
+  del(k) { try { localStorage.removeItem(k); } catch (e) {} },
+};
+
+/* ===================== 和暦 ===================== */
+const ERAS = [['令和', '2019-05-01'], ['平成', '1989-01-08'], ['昭和', '1926-12-25']];
+function wareki(iso) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(iso || '')) return null;
+  const [y, m, d] = iso.split('-').map(Number);
+  const era = ERAS.find(e => iso >= e[1]);
+  if (!era) return null;
+  const ey = y - Number(era[1].slice(0, 4)) + 1;
+  return { era: era[0], year: ey === 1 ? '元' : String(ey), m, d, w: '日月火水木金土'[new Date(y, m - 1, d).getDay()] };
+}
+function warekiFull(iso) {
+  const w = wareki(iso);
+  return w ? `${w.era}${w.year}年${w.m}月${w.d}日（${w.w}）` : '';
+}
+
+/* ===================== API ===================== */
+class AuthError extends Error {}
+function token() { const t = store.get(TOKEN_KEY); return t && t.exp > Date.now() ? t.token : ''; }
+
+async function apiGet(action, params = {}) {
+  if (MOCK) return mockApi(action, params);
+  const u = new URL(GAS_URL);
+  u.searchParams.set('action', action);
+  u.searchParams.set('token', token());
+  Object.entries(params).forEach(([k, v]) => u.searchParams.set(k, v ?? ''));
+  return handleRes(await fetch(u.toString()));
+}
+async function apiPost(action, data = {}) {
+  if (MOCK) return mockApi(action, data);
+  const body = 'payload=' + encodeURIComponent(JSON.stringify(Object.assign({ action, token: token() }, data)));
+  return handleRes(await fetch(GAS_URL, {
+    method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body,
+  }));
+}
+async function handleRes(res) {
+  const j = await res.json();
+  if (!j.ok) {
+    if (j.code === 'AUTH') throw new AuthError(j.error);
+    throw new Error(j.error || 'エラーが発生しました');
+  }
+  return j;
+}
+async function call(fn) {
+  busy(true);
+  try { return await fn(); }
+  catch (e) {
+    if (e instanceof AuthError) { store.del(TOKEN_KEY); showLogin(e.message); }
+    else { alert(e.message || String(e)); }
+    throw e;
+  } finally { busy(false); }
+}
+
+/* ===================== モック（GAS_URL未設定時） ===================== */
+const mockDb = {
+  masters: {
+    settings: {
+      companyZip: '344-0014', companyAddress: '埼玉県春日部市豊野町２丁目８－３', companyName: '三州製菓株式会社',
+      greetings: ['いつも大変お世話になっております。', '下記の通り注文いたしますので、宜しくお願い申し上げます。', '※　着信確認のため、ご返送お願い致します。'],
+      timeSlots: ['指定なし', '午前中', '午後'],
+    },
+    suppliers: [
+      { id: 'S001', label: '秀栄堂', name: '株式会社秀栄堂', persons: ['野本', '高橋'] },
+      { id: 'S002', label: 'サンプル包材', name: 'サンプル包材株式会社', persons: ['山田'] },
+    ],
+    staff: [{ id: 'T001', dept: '包装本部', name: '崎山', tel: '048-735-1991', fax: '048-733-5535' }],
+    dests: [
+      { id: 'D001', label: '第２工場', zip: '344-0013', address: '埼玉県春日部市銚子口979番地', company: '三州製菓株式会社　第２工場', dept: '製造二課', person: '小坂', tel: '', fax: '' },
+      { id: 'D002', label: '本社工場', zip: '344-0014', address: '埼玉県春日部市豊野町２丁目８－３', company: '三州製菓株式会社', dept: '包装本部', person: '崎山', tel: '048-735-1991', fax: '048-733-5535' },
+      { id: 'D003', label: '外部倉庫', zip: '', address: '埼玉県さいたま市岩槻区（住所のみ登録の例）', company: '', dept: '', person: '', tel: '', fax: '' },
+    ],
+  },
+  orders: [],
+};
+async function mockApi(action, p) {
+  await sleep(120);
+  if (action === 'auth') return { ok: true, token: 'mock', exp: Date.now() + 30 * 864e5 };
+  if (action === 'masters') return Object.assign({ ok: true }, JSON.parse(JSON.stringify(mockDb.masters)));
+  if (action === 'save') {
+    const errs = validate(p.order, mockDb.masters);
+    if (errs.length) throw new Error(errs.join('\n'));
+    const ymd = todayIso().replace(/-/g, '');
+    const n = mockDb.orders.filter(o => o.id.startsWith(ymd)).length + 1;
+    const id = `${ymd}-${String(n).padStart(3, '0')}`;
+    const snap = buildSnapshot(p.order, mockDb.masters, id);
+    snap.savedAt = new Date().toLocaleString('sv-SE');
+    mockDb.orders.push(snap);
+    return { ok: true, id, snapshot: snap };
+  }
+  if (action === 'history') {
+    const rows = mockDb.orders.filter(s =>
+      (!p.from || s.issueDate >= p.from) && (!p.to || s.issueDate <= p.to) &&
+      (!p.supplierId || s.supplier.id === p.supplierId) &&
+      (!p.item || s.lines.some(l => l.item.includes(p.item))) &&
+      (!p.code || s.lines.some(l => l.code.includes(p.code)))
+    ).map(s => ({ id: s.id, issueDate: s.issueDate, supplierName: s.supplier.name, staff: `${s.staff.dept} ${s.staff.name}`,
+      firstItem: (s.lines[0] || {}).item?.split('\n')[0] || '', savedAt: s.savedAt, copyFrom: s.copyFrom })).reverse();
+    return { ok: true, rows, total: rows.length };
+  }
+  if (action === 'order') {
+    const s = mockDb.orders.find(o => o.id === p.id);
+    if (!s) throw new Error('履歴が見つかりません');
+    return { ok: true, snapshot: JSON.parse(JSON.stringify(s)) };
+  }
+  throw new Error('不明なaction');
+}
+
+/* ===================== 状態 ===================== */
+let M = null;               // マスタ
+let copyFrom = '';          // コピー元ID
+let lastSaved = null;       // { hash, snapshot }
+
+/* ===================== ログイン・初期化 ===================== */
+function showLogin(msg) {
+  $('login').classList.remove('hidden');
+  $('loginMsg').textContent = msg || '';
+  $('passcode').value = '';
+  setTimeout(() => $('passcode').focus(), 50);
+}
+async function doLogin() {
+  const pass = $('passcode').value;
+  if (!pass) return;
+  try {
+    const r = await call(() => apiPost('auth', { passcode: pass }));
+    store.set(TOKEN_KEY, { token: r.token, exp: r.exp });
+    $('login').classList.add('hidden');
+    await loadMasters();
+  } catch (e) {}
+}
+async function loadMasters() {
+  const r = await call(() => apiGet('masters'));
+  M = { settings: r.settings, suppliers: r.suppliers, staff: r.staff, dests: r.dests };
+  renderMasters();
+}
+function opt(sel, list, labelFn, empty) {
+  const cur = sel.value;
+  sel.innerHTML = '';
+  sel.appendChild(new Option(empty, ''));
+  list.forEach(x => sel.appendChild(new Option(labelFn(x), x.id)));
+  if ([...sel.options].some(o => o.value === cur)) sel.value = cur;
+}
+function renderMasters() {
+  opt($('supplier'), M.suppliers, s => s.label, '選択してください');
+  opt($('hSupplier'), M.suppliers, s => s.label, 'すべて');
+  opt($('staff'), M.staff, s => [s.dept, s.name].filter(Boolean).join('　'), '選択してください');
+  document.querySelectorAll('select.dest').forEach(sel => opt(sel, M.dests, d => d.label, ''));
+  $('slotList').innerHTML = '';
+  M.settings.timeSlots.forEach(s => $('slotList').appendChild(new Option(s)));
+  updateHints();
+}
+
+/* ===================== 入力フォーム ===================== */
+function buildLineRows() {
+  const tb = $('lines');
+  for (let i = 0; i < MAX_LINES; i++) {
+    const tr = h('tr');
+    tr.dataset.i = i;
+    tr.appendChild(h('td', 'no', i + 1));
+    const cells = [
+      ['input', 'code'], ['textarea', 'item'], ['textarea', 'qty'], ['textarea', 'remark'],
+      ['input', 'date'], ['input', 'slot'], ['select', 'destId'],
+    ];
+    cells.forEach(([tag, key]) => {
+      const td = h('td');
+      const e = document.createElement(tag);
+      e.dataset.k = key;
+      if (tag === 'textarea') e.rows = 2;
+      if (key === 'date') e.type = 'date';
+      if (key === 'slot') { e.setAttribute('list', 'slotList'); e.placeholder = '選択／入力'; }
+      if (key === 'destId') e.className = 'dest';
+      td.appendChild(e);
+      tr.appendChild(td);
+    });
+    tb.appendChild(tr);
+  }
+}
+function collect() {
+  return {
+    issueDate: $('issueDate').value,
+    supplierId: $('supplier').value,
+    staffId: $('staff').value,
+    note: $('note').value.replace(/\s+$/, ''),
+    copyFrom,
+    lines: [...$('lines').children].map(tr => {
+      const o = {};
+      tr.querySelectorAll('[data-k]').forEach(e => { o[e.dataset.k] = e.value.replace(/\s+$/, ''); });
+      return o;
+    }),
+  };
+}
+function formHash(f) { const c = Object.assign({}, f); delete c.copyFrom; return JSON.stringify(c); }
+const lineFilled = l => ['code', 'item', 'qty', 'remark', 'date', 'slot', 'destId'].some(k => (l[k] || '').trim() !== '');
+
+function validate(f, m) {
+  const errs = [];
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(f.issueDate || '')) errs.push('発行日を入力してください');
+  if (!m.suppliers.some(s => s.id === f.supplierId)) errs.push('仕入先を選択してください');
+  if (!m.staff.some(s => s.id === f.staffId)) errs.push('発注担当を選択してください');
+  const ls = (f.lines || []).filter(lineFilled);
+  if (!ls.length) errs.push('明細を1行以上入力してください');
+  (f.lines || []).forEach((l, i) => {
+    if (!lineFilled(l)) return;
+    const miss = [];
+    if (!(l.item || '').trim()) miss.push('品名');
+    if (!(l.qty || '').trim()) miss.push('数量');
+    if (!l.destId) miss.push('納品先');
+    if (miss.length) errs.push(`${i + 1}行目：${miss.join('・')}を入力してください`);
+  });
+  return errs;
+}
+function markErrors(f) {
+  document.querySelectorAll('.err').forEach(e => e.classList.remove('err'));
+  if (!f.issueDate) $('issueDate').classList.add('err');
+  if (!f.supplierId) $('supplier').classList.add('err');
+  if (!f.staffId) $('staff').classList.add('err');
+  [...$('lines').children].forEach((tr, i) => {
+    const l = f.lines[i];
+    if (!lineFilled(l)) return;
+    ['item', 'qty', 'destId'].forEach(k => { if (!(l[k] || '').trim()) tr.querySelector(`[data-k="${k}"]`).classList.add('err'); });
+  });
+}
+
+function buildSnapshot(f, m, id) {
+  const sup = m.suppliers.find(s => s.id === f.supplierId);
+  const stf = m.staff.find(s => s.id === f.staffId);
+  const letters = {}; const dests = [];
+  const lines = f.lines.filter(lineFilled).map((l, i) => {
+    if (!letters[l.destId]) {
+      const d = m.dests.find(x => x.id === l.destId);
+      letters[l.destId] = String.fromCharCode(65 + dests.length);
+      dests.push(Object.assign({ letter: letters[l.destId] }, d));
+    }
+    return { no: i + 1, code: l.code || '', item: l.item || '', qty: l.qty || '', remark: l.remark || '',
+      date: l.date || '', slot: l.slot || '', destId: l.destId, letter: letters[l.destId] };
+  });
+  return {
+    id, issueDate: f.issueDate,
+    supplier: { id: sup.id, name: sup.name, persons: sup.persons },
+    staff: stf,
+    company: { zip: m.settings.companyZip, address: m.settings.companyAddress, name: m.settings.companyName },
+    greetings: m.settings.greetings, note: f.note || '', copyFrom: f.copyFrom || '', lines, dests,
+  };
+}
+
+function updateHints() {
+  $('issueWareki').textContent = warekiFull($('issueDate').value);
+  const sup = M && M.suppliers.find(s => s.id === $('supplier').value);
+  $('supplierPersons').textContent = sup ? (sup.persons.length ? '宛先：' + sup.persons.map(p => p + ' 様').join('／') : '宛先担当者の登録なし') : '';
+  const stf = M && M.staff.find(s => s.id === $('staff').value);
+  $('staffInfo').textContent = stf ? [stf.tel && 'TEL ' + stf.tel, stf.fax && 'FAX ' + stf.fax].filter(Boolean).join('　') : '';
+}
+function setCopyFrom(id) {
+  copyFrom = id || '';
+  $('copyBanner').classList.toggle('show', !!copyFrom);
+  $('copyText').textContent = copyFrom ? `元の注文：${copyFrom}（印刷すると新しい履歴として保存されます）` : '';
+}
+function clearForm() {
+  $('issueDate').value = todayIso();
+  $('supplier').value = ''; $('staff').value = ''; $('note').value = '';
+  $('lines').querySelectorAll('[data-k]').forEach(e => { e.value = ''; });
+  document.querySelectorAll('.err').forEach(e => e.classList.remove('err'));
+  setCopyFrom(''); lastSaved = null; $('savedInfo').textContent = '';
+  updateHints();
+}
+function fillForm(snap) {
+  clearForm();
+  const warn = [];
+  $('issueDate').value = todayIso();
+  if (M.suppliers.some(s => s.id === snap.supplier.id)) $('supplier').value = snap.supplier.id; else warn.push(`仕入先「${snap.supplier.name}」は現在無効です`);
+  if (M.staff.some(s => s.id === snap.staff.id)) $('staff').value = snap.staff.id; else warn.push(`発注担当「${snap.staff.name}」は現在無効です`);
+  $('note').value = snap.note || '';
+  const trs = [...$('lines').children];
+  snap.lines.forEach((l, i) => {
+    const tr = trs[i]; if (!tr) return;
+    ['code', 'item', 'qty', 'remark', 'date', 'slot'].forEach(k => { tr.querySelector(`[data-k="${k}"]`).value = l[k] || ''; });
+    if (M.dests.some(d => d.id === l.destId)) tr.querySelector('[data-k="destId"]').value = l.destId;
+    else warn.push(`${i + 1}行目の納品先は現在無効です`);
+  });
+  setCopyFrom(snap.id);
+  updateHints();
+  if (warn.length) alert('次の項目を選び直してください。\n' + warn.join('\n'));
+}
+
+/* ===================== 印刷レイアウト ===================== */
+function zipText(z) { z = (z || '').replace(/^〒\s*/, ''); return z ? '〒' + z : ''; }
+
+function firstHeader(s) {
+  const b = h('div', 'blk');
+  b.appendChild(h('div', 'po-title', '注文書'));
+  b.appendChild(h('div', 'po-date', warekiFull(s.issueDate)));
+  const parties = h('div', 'po-parties');
+  const to = h('div', 'po-to');
+  to.appendChild(h('div', 'co fit1', s.supplier.name));
+  s.supplier.persons.forEach(p => to.appendChild(h('div', 'ps fit1', `${p}　様`)));
+  const from = h('div', 'po-from');
+  const st = s.staff;
+  [zipText(s.company.zip), s.company.address, s.company.name,
+   [st.dept, st.name].filter(Boolean).join('　'),
+   st.tel ? `TEL：${st.tel}` : '', st.fax ? `FAX：${st.fax}` : '']
+    .filter(Boolean).forEach(t => from.appendChild(h('div', 'fit1', t)));
+  parties.append(to, from);
+  b.appendChild(parties);
+  const g = h('div', 'po-greet');
+  s.greetings.forEach(t => g.appendChild(h('div', null, t)));
+  b.appendChild(g);
+  return b;
+}
+function contHeader(s) {
+  const b = h('div', 'blk');
+  const c = h('div', 'po-cont');
+  c.append(h('span', 't', '注文書（続き）'), h('span', 's', `${s.supplier.name}　／　${warekiFull(s.issueDate)}`));
+  b.appendChild(c);
+  return b;
+}
+const COLS = [['商品コード', 24, 'c-code'], ['品名', 48, 'c-item'], ['数量', 30, 'c-qty'], ['備考', 30, 'c-remark'], ['納品希望日', 34, 'c-date'], ['納品先', 14, 'c-dest']];
+function newTable() {
+  const t = h('table', 'po');
+  const cg = h('colgroup');
+  COLS.forEach(c => { const col = h('col'); col.style.width = c[1] + 'mm'; cg.appendChild(col); });
+  const th = h('thead'); const tr = h('tr');
+  COLS.forEach(c => tr.appendChild(h('th', null, c[0])));
+  th.appendChild(tr);
+  t.append(cg, th, h('tbody'));
+  return t;
+}
+function dateCell(l) {
+  const w = wareki(l.date);
+  const parts = w ? [`${w.era}${w.year}年`, `${w.m}月${w.d}日（${w.w}）`] : [];
+  if (l.slot && l.slot !== '指定なし') parts.push(l.slot);
+  return parts.join('\n');
+}
+function lineRow(l) {
+  const tr = h('tr');
+  const vals = [l.code, l.item, l.qty, l.remark, dateCell(l), l.letter];
+  COLS.forEach((c, i) => {
+    const td = h('td', c[2]);
+    if (c[2] === 'c-dest') td.textContent = vals[i];
+    else td.appendChild(h('div', 'cv', vals[i]));
+    tr.appendChild(td);
+  });
+  return tr;
+}
+function destText(d) {
+  const l1 = [zipText(d.zip), d.address].filter(Boolean).join('　');
+  const l2 = [d.company, d.dept, d.person].filter(Boolean).join('　');
+  const l3 = [d.tel && `TEL：${d.tel}`, d.fax && `FAX：${d.fax}`].filter(Boolean).join('　');
+  return [l1, l2, l3].filter(Boolean).join('\n');
+}
+function tailItems(s) {
+  const items = [];
+  s.dests.forEach((d, i) => {
+    const b = h('div', 'blk');
+    if (i === 0) b.appendChild(h('div', 'tail-label', '納品先：'));
+    const r = h('div', 'tail-dest');
+    r.append(h('div', 'l', d.letter), h('div', 'd', destText(d)));
+    b.appendChild(r);
+    items.push(b);
+  });
+  if ((s.note || '').trim()) {
+    const b = h('div', 'blk tail-note');
+    b.append(h('div', null, '特記事項：'), h('div', 'b', s.note));
+    items.push(b);
+  }
+  return items;
+}
+
+// 1行に収める（基準→下限まで縮小、それでも入らなければ折り返し）
+function fitOneLine(e, base, min) {
+  for (let s = base; s >= min - 1e-6; s -= FIT.step) {
+    e.style.fontSize = s + 'pt';
+    if (e.scrollWidth <= e.clientWidth + 0.5) return;
+  }
+  e.classList.add('wrap');
+}
+// セル：3行を超えたら縮小（下限10pt）。それでも超える分は行の高さを伸ばす
+function fitCell(cv) {
+  for (let s = FIT.base; s >= FIT.min - 1e-6; s -= FIT.step) {
+    cv.style.fontSize = s + 'pt';
+    const lh = s * 1.3 * 96 / 72;
+    if (cv.getBoundingClientRect().height <= lh * FIT.lines + 1) return;
+  }
+}
+const hgt = e => e.getBoundingClientRect().height;
+
+async function renderPages(s) {
+  if (document.fonts && document.fonts.ready) await document.fonts.ready;
+  const ms = $('measure'); ms.innerHTML = '';
+  const limit = PAGE_H_MM * MM;
+
+  // 計測
+  const first = firstHeader(s); ms.appendChild(first);
+  first.querySelectorAll('.po-to .co,.po-to .ps').forEach(e => fitOneLine(e, 14, 10));
+  first.querySelectorAll('.po-from .fit1').forEach(e => fitOneLine(e, 12, 10));
+  const firstH = hgt(first);
+  const cont = contHeader(s); ms.appendChild(cont);
+  const contH = hgt(cont);
+  const mt = newTable(); ms.appendChild(mt);
+  const rows = s.lines.map(l => { const r = lineRow(l); mt.tBodies[0].appendChild(r); return r; });
+  rows.forEach(r => r.querySelectorAll('.cv').forEach(fitCell));
+  const theadH = hgt(mt.tHead) + 2;
+  const rowH = rows.map(hgt);
+  const tails = tailItems(s);
+  tails.forEach(t => ms.appendChild(t));
+  const tailH = tails.map(hgt);
+  const tailSum = tailH.reduce((a, b) => a + b, 0);
+
+  // 改ページ割付
+  const pages = [];
+  let p;
+  const newPage = isFirst => {
+    p = { items: [], used: 0 }; pages.push(p);
+    p.items.push({ node: isFirst ? first : cont }); p.used += isFirst ? firstH : contH;
+  };
+  newPage(true);
+  rows.forEach((r, i) => {
+    const needHead = !p.table;
+    const need = rowH[i] + (needHead ? theadH : 0);
+    if (p.used + need > limit && p.table && p.table.rows > 0) { newPage(false); }
+    if (!p.table) { p.table = { rows: 0, nodes: [] }; p.items.push({ table: p.table }); p.used += theadH; }
+    p.table.nodes.push(r); p.table.rows++; p.used += rowH[i];
+  });
+  if (tails.length) {
+    if (p.used + tailSum > limit) {
+      if (contH + tailSum <= limit) newPage(false);
+    }
+    tails.forEach((t, i) => {
+      if (p.used + tailH[i] > limit && p.items.length > 1) newPage(false);
+      p.items.push({ node: t }); p.used += tailH[i];
+    });
+  }
+
+  // 描画
+  const out = $('pages'); out.innerHTML = '';
+  pages.forEach((pg, idx) => {
+    const page = h('div', 'page');
+    const content = h('div', 'content');
+    pg.items.forEach(it => {
+      if (it.table) {
+        const t = newTable();
+        it.table.nodes.forEach(r => t.tBodies[0].appendChild(r.cloneNode(true)));
+        content.appendChild(t);
+      } else {
+        content.appendChild(it.node.cloneNode(true));
+      }
+    });
+    page.append(content, h('div', 'pno', `${idx + 1}/${pages.length}`));
+    out.appendChild(page);
+  });
+  ms.innerHTML = '';
+  return pages.length;
+}
+
+/* ===================== プレビュー・印刷 ===================== */
+let pvAction = null;
+async function openPreview(snap, label, onPrint) {
+  const n = await renderPages(snap);
+  $('pvInfo').textContent = `${label}　全${n}ページ`;
+  pvAction = onPrint;
+  $('preview').classList.add('show');
+  $('preview').scrollTop = 0;
+  return n;
+}
+function closePreview() { $('preview').classList.remove('show'); pvAction = null; }
+async function printNow() {
+  await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+  window.print();
+}
+
+async function previewFromForm() {
+  const f = collect();
+  const errs = validate(f, M); markErrors(f);
+  if (errs.length) return alert(errs.join('\n'));
+  const snap = buildSnapshot(f, M, '未保存');
+  await openPreview(snap, 'プレビュー（未保存）', () => saveAndPrint());
+}
+
+async function saveAndPrint() {
+  const f = collect();
+  const errs = validate(f, M); markErrors(f);
+  if (errs.length) return alert(errs.join('\n'));
+  // 前回保存から変更がなければ保存せず再印刷
+  if (lastSaved && lastSaved.hash === formHash(f)) {
+    await openPreview(lastSaved.snapshot, `保存済み ${lastSaved.snapshot.id}（再印刷）`, printNow);
+    return printNow();
+  }
+  let r;
+  try { r = await call(() => apiPost('save', { order: f })); } catch (e) { return; }
+  lastSaved = { hash: formHash(f), snapshot: r.snapshot };
+  setCopyFrom(r.id);
+  $('copyText').textContent = `保存済み：${r.id}（内容を変更して印刷すると新しい履歴として保存されます）`;
+  $('savedInfo').textContent = `最後に保存：${r.id}`;
+  await openPreview(r.snapshot, `保存済み ${r.id}`, printNow);
+  await printNow();
+}
+
+/* ===================== 履歴 ===================== */
+async function searchHistory() {
+  let r;
+  try {
+    r = await call(() => apiGet('history', {
+      from: $('hFrom').value, to: $('hTo').value, supplierId: $('hSupplier').value,
+      item: $('hItem').value.trim(), code: $('hCode').value.trim(),
+    }));
+  } catch (e) { return; }
+  const tb = $('hRows'); tb.innerHTML = '';
+  if (!r.rows.length) { tb.innerHTML = '<tr><td colspan="7" class="muted">該当なし</td></tr>'; }
+  r.rows.forEach(x => {
+    const tr = h('tr');
+    [x.id, x.issueDate.replace(/-/g, '/'), x.supplierName, x.staff, x.firstItem, x.savedAt].forEach(v => tr.appendChild(h('td', null, v)));
+    const ops = h('td', 'ops');
+    const b1 = h('button', 'btn small', '再印刷'); b1.onclick = () => reprint(x.id);
+    const b2 = h('button', 'btn small', 'コピーして作成'); b2.onclick = () => copyOrder(x.id);
+    ops.append(b1, ' ', b2); tr.appendChild(ops);
+    tb.appendChild(tr);
+  });
+  $('hCount').textContent = r.total > r.rows.length ? `${r.total}件中 新しい${r.rows.length}件を表示` : `${r.total}件`;
+}
+async function reprint(id) {
+  let r; try { r = await call(() => apiGet('order', { id })); } catch (e) { return; }
+  await openPreview(r.snapshot, `再印刷 ${id}（新しい履歴は作りません）`, printNow);
+}
+async function copyOrder(id) {
+  let r; try { r = await call(() => apiGet('order', { id })); } catch (e) { return; }
+  fillForm(r.snapshot);
+  switchTab('input');
+  toast(`${id} をコピーしました。発行日は今日になっています`);
+}
+
+/* ===================== イベント ===================== */
+function switchTab(name) {
+  document.querySelectorAll('nav.tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === name));
+  $('tab-input').classList.toggle('hidden', name !== 'input');
+  $('tab-history').classList.toggle('hidden', name !== 'history');
+}
+document.querySelectorAll('nav.tabs button').forEach(b => b.onclick = () => switchTab(b.dataset.tab));
+$('issueDate').addEventListener('input', updateHints);
+$('supplier').addEventListener('change', updateHints);
+$('staff').addEventListener('change', updateHints);
+$('btnClear').onclick = () => { if (confirm('入力内容をクリアしますか？')) clearForm(); };
+$('btnPreview').onclick = previewFromForm;
+$('btnPrint').onclick = saveAndPrint;
+$('btnCopyClear').onclick = () => setCopyFrom('');
+$('btnSearch').onclick = searchHistory;
+$('btnReload').onclick = () => loadMasters().then(() => toast('マスタを再読込しました')).catch(() => {});
+$('pvClose').onclick = closePreview;
+$('pvPrint').onclick = () => pvAction && pvAction();
+$('btnLogin').onclick = doLogin;
+$('passcode').addEventListener('keydown', e => { if (e.key === 'Enter') doLogin(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && $('preview').classList.contains('show')) closePreview(); });
+
+(async function init() {
+  buildLineRows();
+  $('issueDate').value = todayIso();
+  $('modeLabel').textContent = MOCK ? 'モック動作中（保存はこの画面内のみ）' : '';
+  if (!MOCK && !token()) return showLogin();
+  try { await loadMasters(); } catch (e) {}
+})();
+</script>
+</body>
+</html>
