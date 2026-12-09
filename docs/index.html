@@ -223,7 +223,7 @@ table.po td.c-date,table.po td.c-qty{text-align:center}
 'use strict';
 /* ===================== 設定 ===================== */
 // GASのデプロイURL（/exec）。空のままだとモック（動作確認用・保存はブラウザ内のみ）で動く
-const GAS_URL = '';
+const GAS_URL = 'https://script.google.com/macros/s/AKfycbz468IQDkEMix0pOG_2UhBGidnCBEYrI7Fuc_TxJE2EDRdRXCwL0-ISIHoZJJ7RoGoxzQ/exec';
 const MOCK = !GAS_URL || new URLSearchParams(location.search).has('mock');
 const TOKEN_KEY = 'chumonkun_token';
 const MAX_LINES = 5;
