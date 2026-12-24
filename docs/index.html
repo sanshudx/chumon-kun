@@ -76,7 +76,14 @@ table.list tr.off td{color:#aeaeb2}
 .modal h2{margin:0 0 16px;font-size:17px}
 .modal .grid{grid-template-columns:1fr 1fr}
 .modal .full{grid-column:1/-1}
-.req{color:var(--red)}
+.req{color:var(--red);margin-left:2px}
+.mode-pick{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:20px}
+.mode-pick button{display:flex;align-items:center;gap:12px;padding:16px 20px;border:2px solid var(--line);border-radius:14px;background:#fff;cursor:pointer;font-size:16px;font-weight:600;color:var(--text);text-align:left}
+.mode-pick button:hover{border-color:#a1a1a6}
+.mode-pick .dot{width:20px;height:20px;border-radius:50%;border:2px solid #a1a1a6;flex:none;box-sizing:border-box}
+.mode-pick button.on{border-color:var(--blue);background:#f0f7ff}
+.mode-pick button.on .dot{border:6px solid var(--blue)}
+input:disabled,select:disabled,textarea:disabled{background:#ececf0;color:#aeaeb2;border-color:#e0e0e5;cursor:not-allowed}
 .dcap{font-size:11px;color:var(--sub);margin-bottom:3px}
 .pblock{border:1px solid var(--line);border-radius:14px;padding:12px 14px;margin-bottom:12px}
 .prow{display:grid;grid-template-columns:22px 11% 1fr 20% 20%;gap:8px;align-items:start}
@@ -174,36 +181,35 @@ table.po td.c-date,table.po td.c-qty{text-align:center}
     <div class="card">
       <h2>宛先・発注元</h2>
       <div class="grid">
-        <label class="f">発行日
+        <label class="f"><span>発行日<span class="req">＊</span></span>
           <input type="date" id="issueDate">
           <span class="hint" id="issueWareki"></span>
         </label>
-        <label class="f">仕入先
+        <label class="f"><span>仕入先<span class="req">＊</span></span>
           <select id="supplier"></select>
           <span class="hint" id="supplierPersons"></span>
         </label>
-        <label class="f">発注担当
+        <label class="f"><span>発注担当<span class="req">＊</span></span>
           <select id="staff"></select>
           <span class="hint" id="staffInfo"></span>
         </label>
       </div>
     </div>
     <div class="card">
-      <div class="seg" id="modeSeg">
-        <button data-mode="make">① 製造依頼</button>
-        <button data-mode="order">② 納品依頼</button>
+      <div class="mode-pick" id="modeSeg" role="radiogroup" aria-label="依頼の種類">
+        <button type="button" data-mode="make" role="radio" aria-checked="false"><span class="dot"></span>仕掛依頼</button>
+        <button type="button" data-mode="order" role="radio" aria-checked="false"><span class="dot"></span>納品依頼</button>
       </div>
-      <p class="muted" id="modeHint">最初に、製造依頼か納品依頼かを選んでください。</p>
       <div id="orderBox" class="hidden">
-        <h2>注文明細 <span class="muted">（入力した行だけ印刷。品名・数量・納品先は必須）</span></h2>
+        <h2>注文商品</h2>
         <table class="form">
           <colgroup><col style="width:22px"><col style="width:10%"><col style="width:21%"><col style="width:14%"><col style="width:14%"><col style="width:15%"><col style="width:10%"><col style="width:14%"></colgroup>
-          <thead><tr><th></th><th>商品コード</th><th>品名</th><th>数量</th><th>備考</th><th>納品希望日</th><th>時間帯</th><th>納品先</th></tr></thead>
+          <thead><tr><th></th><th>商品コード</th><th>品名<span class="req">＊</span></th><th>数量<span class="req">＊</span></th><th>備考</th><th>納品希望日</th><th>時間帯</th><th>納品先<span class="req">＊</span></th></tr></thead>
           <tbody id="lines"></tbody>
         </table>
       </div>
       <div id="makeBox" class="hidden">
-        <h2>製造する商品 <span class="muted">（品名・製造数は必須。在庫分か納品分のどちらかを入力。納品分は納品先も必須）</span></h2>
+        <h2>仕掛依頼商品</h2>
         <div id="products"></div>
       </div>
       <datalist id="slotList"></datalist>
@@ -295,7 +301,7 @@ table.po td.c-date,table.po td.c-qty{text-align:center}
           <label class="f" style="grid-column:1/-1">挨拶文1<input id="sG1"></label>
           <label class="f" style="grid-column:1/-1">挨拶文2<input id="sG2"></label>
           <label class="f" style="grid-column:1/-1">挨拶文3<input id="sG3"></label>
-          <label class="f" style="grid-column:1/-1">時間帯の選択肢（カンマ区切り）<input id="sSlots" placeholder="指定なし,午前中,午後"></label>
+          <label class="f" style="grid-column:1/-1">時間帯の選択肢（カンマ区切り）<input id="sSlots" placeholder="指定なし,午前,午後"></label>
         </div>
         <div class="btns" style="margin-top:16px"><button class="btn primary" id="btnSaveSettings">保存</button></div>
       </div>
@@ -442,7 +448,7 @@ const mockDb = {
     settings: {
       companyZip: '344-0014', companyAddress: '埼玉県春日部市豊野町２丁目８－３', companyName: '三州製菓株式会社',
       greetings: ['いつも大変お世話になっております。', '下記の通り注文いたしますので、宜しくお願い申し上げます。', '※　着信確認のため、ご返送お願い致します。'],
-      timeSlots: ['指定なし', '午前中', '午後'],
+      timeSlots: ['指定なし', '午前', '午後'],
     },
     suppliers: [
       { id: 'S001', label: '秀栄堂', name: '株式会社秀栄堂', persons: ['野本', '高橋'] },
@@ -473,7 +479,7 @@ mockDb.admin = {
   dests: mockDb.masters.dests.map((x, i) => Object.assign({}, x, { active: true, order: i + 1 })),
 };
 mockDb.settingsRaw = { companyZip: '344-0014', companyAddress: '埼玉県春日部市豊野町２丁目８－３', companyName: '三州製菓株式会社',
-  greeting1: mockDb.masters.settings.greetings[0], greeting2: mockDb.masters.settings.greetings[1], greeting3: mockDb.masters.settings.greetings[2], timeSlots: '指定なし,午前中,午後' };
+  greeting1: mockDb.masters.settings.greetings[0], greeting2: mockDb.masters.settings.greetings[1], greeting3: mockDb.masters.settings.greetings[2], timeSlots: '指定なし,午前,午後' };
 mockDb.passcode = 'mock';
 function mockMasters() {
   const act = k => mockDb.admin[k].filter(x => x.active).sort((a, b) => a.order - b.order);
@@ -539,7 +545,7 @@ async function mockApi(action, p) {
       (!p.staffIds || p.staffIds.split(',').includes(s.staff.id)) &&
       (!p.item || (s.products || s.lines).some(l => l.item.includes(p.item))) &&
       (!p.code || (s.products || s.lines).some(l => l.code.includes(p.code)))
-    ).map(s => ({ id: s.id, kind: s.mode === 'make' ? '製造依頼' : '納品依頼', issueDate: s.issueDate, supplierName: s.supplier.name, staff: `${s.staff.dept} ${s.staff.name}`,
+    ).map(s => ({ id: s.id, kind: s.mode === 'make' ? '仕掛依頼' : '納品依頼', issueDate: s.issueDate, supplierName: s.supplier.name, staff: `${s.staff.dept} ${s.staff.name}`,
       firstItem: ((s.products || s.lines)[0] || {}).item?.split('\n')[0] || '', savedAt: s.savedAt, copyFrom: s.copyFrom })).reverse();
     return { ok: true, rows, total: rows.length };
   }
@@ -862,7 +868,7 @@ function renderMasters() {
 }
 
 /* ===================== 入力フォーム ===================== */
-let mode = '';            // 'make'（製造依頼）／'order'（納品依頼）
+let mode = '';            // 'make'（仕掛依頼）／'order'（納品依頼）
 const MAX_DELIV = 3;
 const LINE_KEYS = ['code', 'item', 'qty', 'remark', 'date', 'slot', 'destId'];
 const SUB_KEYS = ['qty', 'date', 'slot', 'destId'];
@@ -879,7 +885,13 @@ function mkInput(tag, key, ph) {
   if (ph) e.placeholder = ph;
   return e;
 }
-function field(label, el) { const l = h('label', 'f'); l.append(label, el); return l; }
+function field(label, el, req) {
+  const l = h('label', 'f');
+  const cap = h('span', null, label);
+  if (req) cap.appendChild(h('span', 'req', '＊'));
+  l.append(cap, el);
+  return l;
+}
 // 希望日＋大至急（大至急の影響範囲は data-scope を持つ行・内訳）
 function dateBox() {
   const w = h('div');
@@ -903,7 +915,7 @@ function attachLookup(box) {
   item.addEventListener('input', () => lookupRow(box, false));
 }
 
-// ② 納品依頼：1行1商品
+// 納品依頼：1行1商品
 function buildLineRows() {
   const tb = $('lines'); tb.innerHTML = '';
   for (let i = 0; i < MAX_LINES; i++) {
@@ -918,7 +930,7 @@ function buildLineRows() {
     tb.appendChild(tr);
   }
 }
-// ① 製造依頼：商品ごとに在庫分・納品分（最大3）
+// 仕掛依頼：商品ごとに在庫分・納品分（最大3）
 function buildProducts() {
   const box = $('products'); box.innerHTML = '';
   for (let i = 0; i < MAX_LINES; i++) {
@@ -926,12 +938,12 @@ function buildProducts() {
     const pr = h('div', 'prow');
     pr.appendChild(h('div', 'no', i + 1));
     pr.appendChild(field('商品コード', mkInput('input', 'code')));
-    const fi = field('品名', mkInput('textarea', 'item')); fi.appendChild(h('div', 'ihint')); pr.appendChild(fi);
-    pr.appendChild(field('製造数', mkInput('textarea', 'qty', '例：2ロット（40,000枚）')));
+    const fi = field('品名', mkInput('textarea', 'item'), true); fi.appendChild(h('div', 'ihint')); pr.appendChild(fi);
+    pr.appendChild(field('製造数', mkInput('textarea', 'qty', '例：2ロット（40,000枚）'), true));
     pr.appendChild(field('備考', mkInput('textarea', 'remark')));
     b.appendChild(pr);
     const st = h('div', 'sub'); st.dataset.sub = 'stock'; st.dataset.scope = '1';
-    st.append(h('div'), h('div', 'sublbl', '在庫分'), field('数量', mkInput('input', 'qty')), field('仕掛希望日', dateBox()));
+    st.append(h('div'), h('div', 'sublbl', '在庫分'), field('数量', mkInput('input', 'qty'), true), field('仕掛希望日', dateBox()));
     b.appendChild(st);
     b.appendChild(h('div', 'delivs'));
     const addBtn = h('button', 'link-btn addDeliv', '＋ 納品分を追加'); addBtn.type = 'button';
@@ -947,8 +959,8 @@ function addDeliv(b) {
   const n = dl.children.length;
   if (n >= MAX_DELIV) return null;
   const d = h('div', 'sub'); d.dataset.sub = 'deliv'; d.dataset.scope = '1';
-  d.append(h('div'), h('div', 'sublbl', '納品分' + (n + 1)), field('数量', mkInput('input', 'qty')), field('納品希望日', dateBox()),
-    field('時間帯', mkInput('input', 'slot')), field('納品先', mkInput('select', 'destId')));
+  d.append(h('div'), h('div', 'sublbl', '納品分' + (n + 1)), field('数量', mkInput('input', 'qty'), true), field('納品希望日', dateBox()),
+    field('時間帯', mkInput('input', 'slot')), field('納品先', mkInput('select', 'destId'), true));
   if (n > 0) {
     const x = h('button', 'x', '×'); x.type = 'button'; x.title = 'この納品分を削除';
     x.onclick = () => { d.remove(); renumberDeliv(b); };
@@ -1004,7 +1016,7 @@ function validate(f, m) {
       if (miss.length) errs.push(`${i + 1}行目：${miss.join('・')}を入力してください`);
     });
   } else if (f.mode === 'make') {
-    if (!f.products.some(productFilled)) errs.push('製造する商品を1件以上入力してください');
+    if (!f.products.some(productFilled)) errs.push('仕掛依頼商品を1件以上入力してください');
     f.products.forEach((p, i) => {
       if (!productFilled(p)) return;
       const w = `${i + 1}件目`, miss = [];
@@ -1024,7 +1036,7 @@ function validate(f, m) {
       });
       if (!st && !dv) errs.push(`${w}：在庫分か納品分を入力してください`);
     });
-  } else errs.push('製造依頼か納品依頼かを選んでください');
+  } else errs.push('仕掛依頼か納品依頼かを選んでください');
   return errs;
 }
 function markErrors(f) {
@@ -1117,12 +1129,9 @@ function setMode(m, ask = true) {
   if (mode === 'order') buildLineRows();
   if (mode === 'make') buildProducts();
   mode = m;
-  document.querySelectorAll('#modeSeg button').forEach(b => b.classList.toggle('on', b.dataset.mode === mode));
+  document.querySelectorAll('#modeSeg button').forEach(b => { const on = b.dataset.mode === mode; b.classList.toggle('on', on); b.setAttribute('aria-checked', on); });
   $('orderBox').classList.toggle('hidden', mode !== 'order');
   $('makeBox').classList.toggle('hidden', mode !== 'make');
-  $('modeHint').textContent = mode === 'make'
-    ? '製造して欲しい商品と製造数を入力し、そのうち在庫しておいて欲しい分・送って欲しい分を指定します。'
-    : '先方の在庫から送って欲しい商品を指定します。';
   lastSaved = null;
 }
 function clearForm() {
@@ -1170,7 +1179,7 @@ function fillForm(snap) {
       const tr = trs[i]; if (!tr) return;
       const ok = l.type !== 'stock' && destOk(l.destId);
       setVals(tr, Object.assign({}, l, { destId: ok ? l.destId : '' }));
-      if (l.type === 'stock') warn.push(`${i + 1}行目は旧形式の在庫希望です。納品先を選ぶか、製造依頼で作り直してください`);
+      if (l.type === 'stock') warn.push(`${i + 1}行目は旧形式の在庫希望です。納品先を選ぶか、仕掛依頼で作り直してください`);
       else if (!ok) warn.push(`${i + 1}行目の納品先は現在無効です`);
     });
   }
@@ -1250,7 +1259,7 @@ function poRow(cells, sub) {
   });
   return tr;
 }
-// 改ページの単位（グループ）ごとの行。製造依頼は商品＋内訳で1グループ
+// 改ページの単位（グループ）ごとの行。仕掛依頼は商品＋内訳で1グループ
 function rowGroups(s) {
   if (s.products) {
     return {

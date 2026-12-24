@@ -58,7 +58,7 @@ function setup() {
       ['挨拶文1', 'いつも大変お世話になっております。'],
       ['挨拶文2', '下記の通り注文いたしますので、宜しくお願い申し上げます。'],
       ['挨拶文3', '※　着信確認のため、ご返送お願い致します。'],
-      ['時間帯選択肢', '指定なし,午前中,午後'],
+      ['時間帯選択肢', '指定なし,午前,午後'],
     ],
     suppliers: [['S001', '秀栄堂', '株式会社秀栄堂', '野本', '高橋', '', true, 1]],
     staff: [['T001', '包装本部', '崎山', '048-735-1991', '048-733-5535', true, 1]],
@@ -194,6 +194,7 @@ function secret_() {
 /* ===================== マスタ ===================== */
 
 function getMasters_() {
+  migrateTimeSlots_();
   const s = settings_();
   return {
     settings: {
@@ -209,6 +210,17 @@ function getMasters_() {
     productsVersion: productsVersion_(),
     productsInfo: productsInfo_(),
   };
+}
+
+// 時間帯の初期値「午前中」を「午前」に変更（初期値のまま使っている場合だけ、1回限り）
+function migrateTimeSlots_() {
+  const props = PropertiesService.getScriptProperties();
+  if (props.getProperty('MIGRATED_TIMESLOT')) return;
+  const sh = getSheet_('settings');
+  const v = sh.getDataRange().getValues();
+  const i = v.findIndex(function (r) { return String(r[0]).trim() === '時間帯選択肢'; });
+  if (i >= 0 && String(v[i][1]).replace(/\s/g, '') === '指定なし,午前中,午後') sh.getRange(i + 1, 2).setValue('指定なし,午前,午後');
+  props.setProperty('MIGRATED_TIMESLOT', '1');
 }
 
 function supplierObj_(r) {
@@ -257,7 +269,7 @@ function active_(list) {
 
 /* ===================== 保存 ===================== */
 
-// mode: 'make'（製造依頼）／'order'（納品依頼）
+// mode: 'make'（仕掛依頼）／'order'（納品依頼）
 function saveOrder_(o) {
   const m = getMasters_();
   const sup = find_(m.suppliers, o.supplierId);
@@ -309,7 +321,7 @@ function saveOrder_(o) {
     const products = (o.products || []).slice(0, MAX_LINES).filter(function (p) {
       return filled(p, ['code', 'item', 'qty', 'remark']) || filled(p.stock, subKeys) || (p.deliveries || []).some(function (d) { return filled(d, subKeys); });
     });
-    if (!products.length) throw err_('製造する商品を1件以上入力してください');
+    if (!products.length) throw err_('仕掛依頼商品を1件以上入力してください');
     let anyDelivery = false;
     snapBase.products = products.map(function (p, i) {
       const where = (i + 1) + '件目';
@@ -352,7 +364,7 @@ function saveOrder_(o) {
     shH.appendRow([
       id, snap.issueDate, sup.id, sup.name, sup.persons.map(function (x) { return x + ' 様'; }).join('／'),
       stf.id, [stf.dept, stf.name].filter(Boolean).join(' '), snap.note, snap.copyFrom, snap.savedAt, JSON.stringify(snap),
-      mode === 'make' ? '製造依頼' : '納品依頼',
+      mode === 'make' ? '仕掛依頼' : '納品依頼',
     ]);
     const lr = sheetRows.map(function (r) { return [id].concat(r); });
     const shL = getSheet_('lines');
@@ -411,7 +423,7 @@ function searchHistory_(p) {
       id: str_(h['内部ID']), issueDate: dateStr_(h['発行日']), supplierName: str_(h['仕入先名']),
       staff: str_(h['発注担当']), firstItem: ls.length ? str_(ls[0]['品名']).split('\n')[0] : '',
       lineCount: ls.length, savedAt: str_(h['保存日時']), copyFrom: str_(h['コピー元ID']),
-      kind: str_(h['種別']) || '納品依頼',
+      kind: (str_(h['種別']) || '納品依頼').replace('製造依頼', '仕掛依頼'),
     };
   });
   list.sort(function (a, b) { return a.id < b.id ? 1 : -1; });
