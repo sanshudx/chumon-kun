@@ -77,6 +77,10 @@ table.list tr.off td{color:#aeaeb2}
 .modal .grid{grid-template-columns:1fr 1fr}
 .modal .full{grid-column:1/-1}
 .req{color:var(--red)}
+.chk{display:flex;flex-wrap:wrap;gap:6px 18px}
+.chk label{display:flex;align-items:center;gap:6px;font-size:13px;cursor:pointer}
+.chk input{width:auto}
+.link-btn{border:0;background:none;color:var(--blue);padding:0;cursor:pointer;font-size:12px}
 
 /* ===== 印刷プレビュー ===== */
 #preview{position:fixed;inset:0;z-index:40;background:#e8e8ed;overflow:auto;display:none}
@@ -199,6 +203,13 @@ table.po td.c-date,table.po td.c-qty{text-align:center}
         <label class="f">品名（部分一致）<input id="hItem"></label>
         <label class="f">商品コード（部分一致）<input id="hCode"></label>
         <button class="btn primary" id="btnSearch">検索</button>
+      </div>
+      <div style="margin-top:14px">
+        <div class="muted" style="display:flex;gap:12px;align-items:center;margin-bottom:6px">発注担当
+          <button class="link-btn" id="hStaffAll" type="button">すべて選択</button>
+          <button class="link-btn" id="hStaffNone" type="button">すべて解除</button>
+        </div>
+        <div id="hStaff" class="chk"></div>
       </div>
     </div>
     <div class="card">
@@ -497,6 +508,7 @@ async function mockApi(action, p) {
     const rows = mockDb.orders.filter(s =>
       (!p.from || s.issueDate >= p.from) && (!p.to || s.issueDate <= p.to) &&
       (!p.supplierId || s.supplier.id === p.supplierId) &&
+      (!p.staffIds || p.staffIds.split(',').includes(s.staff.id)) &&
       (!p.item || s.lines.some(l => l.item.includes(p.item))) &&
       (!p.code || s.lines.some(l => l.code.includes(p.code)))
     ).map(s => ({ id: s.id, issueDate: s.issueDate, supplierName: s.supplier.name, staff: `${s.staff.dept} ${s.staff.name}`,
@@ -809,6 +821,7 @@ function opt(sel, list, labelFn, empty) {
 function renderMasters() {
   opt($('supplier'), M.suppliers, s => s.label, '選択してください');
   opt($('hSupplier'), M.suppliers, s => s.label, 'すべて');
+  renderStaffChecks();
   opt($('staff'), M.staff, s => [s.dept, s.name].filter(Boolean).join('　'), '選択してください');
   document.querySelectorAll('select.dest').forEach(sel => opt(sel, M.dests, d => d.label, ''));
   $('slotList').innerHTML = '';
@@ -1164,12 +1177,32 @@ async function saveAndPrint() {
 }
 
 /* ===================== 履歴 ===================== */
+// 発注担当チェック（有効な担当者のみ。初期は全員ON。再描画してもON/OFFは保持）
+const staffOff = new Set();
+function renderStaffChecks() {
+  const box = $('hStaff'); box.innerHTML = '';
+  M.staff.forEach(st => {
+    const l = h('label');
+    const c = document.createElement('input'); c.type = 'checkbox'; c.value = st.id; c.checked = !staffOff.has(st.id);
+    c.onchange = () => { c.checked ? staffOff.delete(st.id) : staffOff.add(st.id); };
+    l.append(c, [st.dept, st.name].filter(Boolean).join(' '));
+    box.appendChild(l);
+  });
+}
+function setAllStaff(on) {
+  M.staff.forEach(st => on ? staffOff.delete(st.id) : staffOff.add(st.id));
+  renderStaffChecks();
+}
 async function searchHistory() {
+  const ids = M.staff.filter(st => !staffOff.has(st.id)).map(st => st.id);
+  if (!ids.length) return alert('発注担当を1人以上選択してください');
+  // 全員ONのときは絞り込まない（無効になった担当者の過去の注文も表示するため）
+  const staffIds = ids.length === M.staff.length ? '' : ids.join(',');
   let r;
   try {
     r = await call(() => apiGet('history', {
       from: $('hFrom').value, to: $('hTo').value, supplierId: $('hSupplier').value,
-      item: $('hItem').value.trim(), code: $('hCode').value.trim(),
+      item: $('hItem').value.trim(), code: $('hCode').value.trim(), staffIds,
     }));
   } catch (e) { return; }
   const tb = $('hRows'); tb.innerHTML = '';
@@ -1212,6 +1245,8 @@ $('btnClear').onclick = () => { if (confirm('入力内容をクリアします�
 $('btnPreview').onclick = previewFromForm;
 $('btnPrint').onclick = saveAndPrint;
 $('btnSearch').onclick = searchHistory;
+$('hStaffAll').onclick = () => setAllStaff(true);
+$('hStaffNone').onclick = () => setAllStaff(false);
 $('pmFile').addEventListener('change', e => parseProductFile(e.target.files[0]));
 document.querySelectorAll('#mSeg button').forEach(b => b.onclick = () => { mKind = b.dataset.m; renderAdmin(); });
 $('mShowOff').addEventListener('change', renderAdmin);

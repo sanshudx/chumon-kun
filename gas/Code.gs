@@ -4,7 +4,7 @@
  * デプロイ: 実行ユーザー=自分 / アクセス=全員
  *
  * GET  ?action=masters&token=...
- * GET  ?action=history&token=...&from=&to=&supplierId=&item=&code=
+ * GET  ?action=history&token=...&from=&to=&supplierId=&item=&code=&staffIds=T001,T002
  * GET  ?action=order&token=...&id=...
  * GET  ?action=products&token=...        … 商品マスタ（品名自動入力用）
  * POST payload={"action":"importProducts","token":"...","fileName":"...","items":[[code,name],...]}
@@ -344,6 +344,7 @@ function nextId_(ymd) {
 function searchHistory_(p) {
   const from = str_(p.from), to = str_(p.to), sid = str_(p.supplierId);
   const item = str_(p.item), code = str_(p.code);
+  const staffIds = str_(p.staffIds) ? str_(p.staffIds).split(',') : null;   // 指定なし＝全員
   const byId = {};
   rows_('lines').forEach(function (l) {
     const id = str_(l['内部ID']);
@@ -354,6 +355,7 @@ function searchHistory_(p) {
     if (from && d < from) return false;
     if (to && d > to) return false;
     if (sid && str_(h['仕入先ID']) !== sid) return false;
+    if (staffIds && staffIds.indexOf(str_(h['発注担当ID'])) < 0) return false;
     const ls = byId[str_(h['内部ID'])] || [];
     if (item && !ls.some(function (l) { return str_(l['品名']).indexOf(item) >= 0; })) return false;
     if (code && !ls.some(function (l) { return str_(l['商品コード']).indexOf(code) >= 0; })) return false;
