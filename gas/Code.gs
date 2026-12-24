@@ -496,29 +496,57 @@ function kanaToZen_(s) {
   return s.replace(/[\uFF61-\uFF9F]+/g, function (m) { return m.normalize('NFKC'); });
 }
 
-const IMPORT_HTML_ = [
-  '<style>body{font-family:sans-serif;font-size:13px;margin:0;padding:4px 8px}',
-  'li{list-style:none;padding:6px 4px;border-bottom:1px solid #eee}ul{padding:0;margin:8px 0;max-height:250px;overflow:auto}',
-  'button{padding:6px 16px;border-radius:16px;border:0;background:#0071e3;color:#fff;cursor:pointer}',
-  'button:disabled{opacity:.5}.muted{color:#666;font-size:12px}#msg{margin-top:10px;white-space:pre-wrap}</style>',
-  '<div id="info" class="muted">読み込み中…</div><ul id="list"></ul>',
-  '<button id="go" disabled>選択したファイルを取り込む</button><div id="msg"></div>',
-  '<script>',
-  'var sel="";',
-  'google.script.run.withSuccessHandler(function(r){',
-  ' document.getElementById("info").textContent="フォルダ「"+r.folder+"」内のxlsx（新しい順）";',
-  ' var ul=document.getElementById("list");',
-  ' if(!r.files.length){ul.innerHTML="<li>xlsxがありません。フォルダにファイルを置いてください。</li>";return;}',
-  ' r.files.forEach(function(f,i){var li=document.createElement("li");',
-  '  li.innerHTML="<label><input type=radio name=f value=\""+f.id+"\"> "+f.name.replace(/</g,"&lt;")+" <span class=muted>（"+f.updated+"）</span></label>";',
-  '  ul.appendChild(li);});',
-  ' ul.addEventListener("change",function(e){sel=e.target.value;document.getElementById("go").disabled=false;});',
-  '}).withFailureHandler(function(e){document.getElementById("info").textContent="エラー："+e.message;}).listImportFiles();',
-  'document.getElementById("go").onclick=function(){',
-  ' var b=this;b.disabled=true;document.getElementById("msg").textContent="取り込み中…（数十秒かかります）";',
-  ' google.script.run.withSuccessHandler(function(r){',
-  '  document.getElementById("msg").textContent="完了："+r.name+" から "+r.count+" 件を取り込みました。\n各PCで画面を開き直すと反映されます。";',
-  ' }).withFailureHandler(function(e){b.disabled=false;document.getElementById("msg").textContent="エラー："+e.message;}).importProducts(sel);',
-  '};',
-  '</script>',
-].join('\n');
+const IMPORT_HTML_ = `
+<style>
+body{font-family:sans-serif;font-size:13px;margin:0;padding:4px 8px}
+ul{padding:0;margin:8px 0;max-height:250px;overflow:auto}
+li{list-style:none;padding:6px 4px;border-bottom:1px solid #eee}
+button{padding:6px 16px;border-radius:16px;border:0;background:#0071e3;color:#fff;cursor:pointer}
+button:disabled{opacity:.5}
+.muted{color:#666;font-size:12px}
+#msg{margin-top:10px;white-space:pre-wrap}
+</style>
+<div id="info" class="muted">読み込み中…</div>
+<ul id="list"></ul>
+<button id="go" disabled>選択したファイルを取り込む</button>
+<div id="msg"></div>
+<script>
+var sel = '';
+var info = document.getElementById('info');
+var ul = document.getElementById('list');
+var go = document.getElementById('go');
+var msg = document.getElementById('msg');
+google.script.run
+  .withSuccessHandler(function (r) {
+    info.textContent = 'フォルダ「' + r.folder + '」内のxlsx（新しい順）';
+    if (!r.files.length) { ul.textContent = 'xlsxがありません。フォルダにファイルを置いてください。'; return; }
+    r.files.forEach(function (f) {
+      var li = document.createElement('li');
+      var lb = document.createElement('label');
+      var rb = document.createElement('input');
+      rb.type = 'radio'; rb.name = 'f'; rb.value = f.id;
+      rb.onchange = function () { sel = f.id; go.disabled = false; };
+      var sp = document.createElement('span');
+      sp.className = 'muted';
+      sp.textContent = '（' + f.updated + '）';
+      lb.appendChild(rb);
+      lb.appendChild(document.createTextNode(' ' + f.name + ' '));
+      lb.appendChild(sp);
+      li.appendChild(lb);
+      ul.appendChild(li);
+    });
+  })
+  .withFailureHandler(function (e) { info.textContent = 'エラー：' + e.message; })
+  .listImportFiles();
+go.onclick = function () {
+  go.disabled = true;
+  msg.textContent = '取り込み中…（数十秒かかります）';
+  google.script.run
+    .withSuccessHandler(function (r) {
+      msg.textContent = '完了：' + r.name + ' から ' + r.count + ' 件を取り込みました。\\n各PCで画面を開き直すと反映されます。';
+    })
+    .withFailureHandler(function (e) { go.disabled = false; msg.textContent = 'エラー：' + e.message; })
+    .importProducts(sel);
+};
+</script>
+`;
