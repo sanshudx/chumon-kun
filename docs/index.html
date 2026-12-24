@@ -41,9 +41,9 @@ table.form td.no{color:var(--sub);font-size:12px;padding-top:10px;text-align:cen
 .btn.primary{background:var(--blue);color:#fff}
 .btn.small{padding:5px 12px;font-size:12px}
 .btn:disabled{opacity:.5;cursor:default}
-.banner{background:#eaf3ff;color:#06c;border-radius:12px;padding:10px 14px;margin-bottom:16px;display:none;align-items:center;gap:12px}
-.banner.show{display:flex}
-.banner .btn{margin-left:auto}
+.ihint{font-size:12px;margin-top:4px;line-height:1.5;color:var(--sub)}
+.ihint .warn{color:#b25000}
+.ihint .link{border:0;background:none;color:var(--blue);padding:0;cursor:pointer;font-size:12px;text-decoration:underline}
 .readonly{padding:8px 10px;border-radius:10px;background:var(--bg);min-height:38px;font-size:13px;color:var(--text)}
 table.list{width:100%;border-collapse:collapse;font-size:13px}
 table.list th{text-align:left;font-weight:500;color:var(--sub);font-size:12px;border-bottom:1px solid var(--line);padding:8px 6px}
@@ -133,7 +133,6 @@ table.po td.c-date,table.po td.c-qty{text-align:center}
 <main>
   <!-- 入力 -->
   <section id="tab-input">
-    <div class="banner" id="copyBanner"><span id="copyText"></span><button class="btn small" id="btnCopyClear">解除</button></div>
     <div class="card">
       <h2>宛先・発注元</h2>
       <div class="grid">
@@ -327,11 +326,19 @@ const mockDb = {
     ],
   },
   orders: [],
+  products: [
+    ['1101061', 'バラ  献上煎餅', '枚', '完成仕入'],
+    ['7379111', '統一 GZ袋 萬葉(大)', '枚', '完成仕入'],
+    ['7379077', 'リゾートトラスト パスタスタンド袋', '枚', '完成仕入'],
+    ['1202589', '×袋 揚パスタ(イカスミ黒胡椒味)', '袋', '見込み'],
+    ['0123456', '先頭ゼロのテスト品', '個', 'その他'],
+  ],
 };
 async function mockApi(action, p) {
   await sleep(120);
   if (action === 'auth') return { ok: true, token: 'mock', exp: Date.now() + 30 * 864e5 };
-  if (action === 'masters') return Object.assign({ ok: true }, JSON.parse(JSON.stringify(mockDb.masters)));
+  if (action === 'masters') return Object.assign({ ok: true, productsVersion: 'mock1' }, JSON.parse(JSON.stringify(mockDb.masters)));
+  if (action === 'products') return { ok: true, version: 'mock1', items: mockDb.products };
   if (action === 'save') {
     const errs = validate(p.order, mockDb.masters);
     if (errs.length) throw new Error(errs.join('\n'));
@@ -387,6 +394,61 @@ async function loadMasters() {
   const r = await call(() => apiGet('masters'));
   M = { settings: r.settings, suppliers: r.suppliers, staff: r.staff, dests: r.dests };
   renderMasters();
+  loadProducts(r.productsVersion || '');
+}
+
+/* ===================== 商品マスタ（品名自動入力） ===================== */
+const PRODUCTS_KEY = 'chumonkun_products';
+let P = null;                // { code: [name, unit, kubun] }
+async function loadProducts(version) {
+  const cached = store.get(PRODUCTS_KEY);
+  if (cached && cached.version === version && cached.map) { P = cached.map; return; }
+  try {
+    const r = await apiGet('products');
+    const map = {};
+    r.items.forEach(([code, name, unit, kubun]) => { map[code] = [name, unit, kubun]; });
+    P = map;
+    store.set(PRODUCTS_KEY, { version: r.version, map });
+    [...$('lines').children].forEach(tr => lookupRow(tr));
+  } catch (e) {
+    if (e instanceof AuthError) { store.del(TOKEN_KEY); showLogin(e.message); }
+    else toast('商品マスタを読み込めませんでした。品名は手入力してください');
+  }
+}
+const normCode = v => (v || '').normalize('NFKC').replace(/\s/g, '');
+// fill=false：品名入力中はヒントの更新だけ（品名は書き換えない）
+function lookupRow(tr, fill = true) {
+  const codeEl = tr.querySelector('[data-k="code"]');
+  const itemEl = tr.querySelector('[data-k="item"]');
+  const hint = tr.querySelector('.ihint');
+  hint.innerHTML = '';
+  const code = normCode(codeEl.value);
+  if (codeEl.value !== code) codeEl.value = code;
+  const auto = tr.dataset.auto || '';
+  const isAuto = auto !== '' && itemEl.value === auto;   // 自動入力のまま手を加えていない
+  if (!code || !P) {
+    if (fill && !code && isAuto) { itemEl.value = ''; tr.dataset.auto = ''; }
+    return;
+  }
+  const hit = P[code];
+  if (!hit) {
+    if (fill && isAuto) { itemEl.value = ''; tr.dataset.auto = ''; }
+    hint.textContent = 'マスタに該当なし（品名を手入力してください）';
+    return;
+  }
+  const name = hit[0];
+  if (fill && (itemEl.value.trim() === '' || isAuto)) { itemEl.value = name; tr.dataset.auto = name; }
+  if (itemEl.value !== name) {
+    hint.append('マスタ：' + name + '　');
+    const b = h('button', 'link', 'この商品名で置き換える');
+    b.type = 'button';
+    b.onclick = () => { itemEl.value = name; tr.dataset.auto = name; lookupRow(tr); };
+    hint.appendChild(b);
+  }
+  if (name.startsWith('×')) {
+    if (hint.childNodes.length) hint.appendChild(h('br'));
+    hint.appendChild(h('span', 'warn', '×付きの商品です（終売の可能性があります）'));
+  }
 }
 function opt(sel, list, labelFn, empty) {
   const cur = sel.value;
@@ -425,6 +487,12 @@ function buildLineRows() {
       if (key === 'slot') { e.setAttribute('list', 'slotList'); e.placeholder = '選択／入力'; }
       if (key === 'destId') e.className = 'dest';
       td.appendChild(e);
+      if (key === 'item') td.appendChild(h('div', 'ihint'));
+      if (key === 'code') {
+        e.addEventListener('change', () => lookupRow(tr));
+        e.addEventListener('keydown', ev => { if (ev.key === 'Enter') { ev.preventDefault(); lookupRow(tr); } });
+      }
+      if (key === 'item') e.addEventListener('input', () => lookupRow(tr, false));
       tr.appendChild(td);
     });
     tb.appendChild(tr);
@@ -505,15 +573,12 @@ function updateHints() {
   const stf = M && M.staff.find(s => s.id === $('staff').value);
   $('staffInfo').textContent = stf ? [stf.tel && 'TEL ' + stf.tel, stf.fax && 'FAX ' + stf.fax].filter(Boolean).join('　') : '';
 }
-function setCopyFrom(id) {
-  copyFrom = id || '';
-  $('copyBanner').classList.toggle('show', !!copyFrom);
-  $('copyText').textContent = copyFrom ? `元の注文：${copyFrom}（印刷すると新しい履歴として保存されます）` : '';
-}
+function setCopyFrom(id) { copyFrom = id || ''; }
 function clearForm() {
   $('issueDate').value = todayIso();
   $('supplier').value = ''; $('staff').value = ''; $('note').value = '';
   $('lines').querySelectorAll('[data-k]').forEach(e => { e.value = ''; });
+  [...$('lines').children].forEach(tr => { tr.dataset.auto = ''; tr.querySelector('.ihint').innerHTML = ''; });
   document.querySelectorAll('.err').forEach(e => e.classList.remove('err'));
   setCopyFrom(''); lastSaved = null; $('savedInfo').textContent = '';
   updateHints();
@@ -534,6 +599,7 @@ function fillForm(snap) {
   });
   setCopyFrom(snap.id);
   updateHints();
+  [...$('lines').children].forEach(tr => lookupRow(tr));
   if (warn.length) alert('次の項目を選び直してください。\n' + warn.join('\n'));
 }
 
@@ -743,7 +809,6 @@ async function saveAndPrint() {
   try { r = await call(() => apiPost('save', { order: f })); } catch (e) { return; }
   lastSaved = { hash: formHash(f), snapshot: r.snapshot };
   setCopyFrom(r.id);
-  $('copyText').textContent = `保存済み：${r.id}（内容を変更して印刷すると新しい履歴として保存されます）`;
   $('savedInfo').textContent = `最後に保存：${r.id}`;
   await openPreview(r.snapshot, `保存済み ${r.id}`, printNow);
   await printNow();
@@ -795,7 +860,6 @@ $('staff').addEventListener('change', updateHints);
 $('btnClear').onclick = () => { if (confirm('入力内容をクリアしますか？')) clearForm(); };
 $('btnPreview').onclick = previewFromForm;
 $('btnPrint').onclick = saveAndPrint;
-$('btnCopyClear').onclick = () => setCopyFrom('');
 $('btnSearch').onclick = searchHistory;
 $('btnReload').onclick = () => loadMasters().then(() => toast('マスタを再読込しました')).catch(() => {});
 $('pvClose').onclick = closePreview;

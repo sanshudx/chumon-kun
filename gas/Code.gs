@@ -6,6 +6,7 @@
  * GET  ?action=masters&token=...
  * GET  ?action=history&token=...&from=&to=&supplierId=&item=&code=
  * GET  ?action=order&token=...&id=...
+ * GET  ?action=products&token=...        … 商品マスタ（品名自動入力用）
  * POST payload={"action":"auth","passcode":"..."}
  * POST payload={"action":"save","token":"...","order":{...}}
  */
@@ -20,6 +21,7 @@ const SH = {
   dests: '納品先マスタ',
   headers: '注文ヘッダ',
   lines: '注文明細',
+  products: '商品マスタ',
 };
 
 const COLS = {
@@ -29,6 +31,7 @@ const COLS = {
   dests: ['納品先ID', '表示名', '郵便番号', '住所', '会社名', '部署', '担当者', 'TEL', 'FAX', '有効', '並び順'],
   headers: ['内部ID', '発行日', '仕入先ID', '仕入先名', '宛先担当者', '発注担当ID', '発注担当', '特記事項', 'コピー元ID', '保存日時', '印刷スナップショット'],
   lines: ['内部ID', '行No', '商品コード', '品名', '数量', '備考', '納品希望日', '時間帯', '納品先ID', '納品先記号'],
+  products: ['商品コード', '商品名', '単位', '生産区分'],
 };
 
 const MAX_LINES = 5;
@@ -71,6 +74,7 @@ function setup() {
   textCols_(ss.getSheetByName(SH.lines), ['内部ID', '商品コード', '納品希望日'], COLS.lines);
   textCols_(ss.getSheetByName(SH.dests), ['郵便番号', 'TEL', 'FAX'], COLS.dests);
   textCols_(ss.getSheetByName(SH.staff), ['TEL', 'FAX'], COLS.staff);
+  textCols_(ss.getSheetByName(SH.products), ['商品コード'], COLS.products);
 
   // 有効列をチェックボックスに
   [['suppliers', '有効'], ['staff', '有効'], ['dests', '有効']].forEach(function (p) {
@@ -101,6 +105,7 @@ function doGet(e) {
       case 'masters': return getMasters_();
       case 'history': return searchHistory_(p);
       case 'order': return getOrder_(p.id);
+      case 'products': return getProducts_();
       default: throw err_('不明なactionです: ' + p.action);
     }
   });
@@ -187,6 +192,7 @@ function getMasters_() {
     suppliers: active_(rows_('suppliers')).map(supplierObj_),
     staff: active_(rows_('staff')).map(staffObj_),
     dests: active_(rows_('dests')).map(destObj_),
+    productsVersion: productsVersion_(),
   };
 }
 
@@ -375,3 +381,144 @@ function str_(v) {
 }
 
 function dateStr_(v) { return str_(v).slice(0, 10); }
+
+/* ===================== 商品マスタ ===================== */
+
+// スプレッドシートを開いたときにメニューを追加
+function onOpen() {
+  SpreadsheetApp.getUi().createMenu('注文くん')
+    .addItem('商品マスタ取込', 'showImportDialog')
+    .addItem('商品マスタの手修正を画面に反映', 'bumpProductsVersion')
+    .addToUi();
+}
+
+function productsVersion_() {
+  return PropertiesService.getScriptProperties().getProperty('PRODUCTS_VERSION') || '';
+}
+
+function bumpProductsVersion() {
+  PropertiesService.getScriptProperties().setProperty('PRODUCTS_VERSION', String(Date.now()));
+  SpreadsheetApp.getUi().alert('反映しました。各PCで画面を開き直すと新しい商品マスタが読み込まれます。');
+}
+
+function getProducts_() {
+  const sh = getSS_().getSheetByName(SH.products);
+  const items = [];
+  if (sh && sh.getLastRow() > 1) {
+    sh.getRange(2, 1, sh.getLastRow() - 1, 4).getValues().forEach(function (r) {
+      const code = str_(r[0]);
+      if (code) items.push([code, str_(r[1]), str_(r[2]), str_(r[3])]);
+    });
+  }
+  return { version: productsVersion_(), items: items };
+}
+
+// 取込ダイアログ（フォルダ内のxlsxから選択）
+function showImportDialog() {
+  const html = HtmlService.createHtmlOutput(IMPORT_HTML_).setWidth(520).setHeight(420);
+  SpreadsheetApp.getUi().showModalDialog(html, '商品マスタ取込');
+}
+
+function importFolder_() {
+  const parents = DriveApp.getFileById(getSS_().getId()).getParents();
+  if (!parents.hasNext()) throw new Error('注文くんDBの保存フォルダが見つかりません');
+  return parents.next();
+}
+
+// ダイアログから呼ぶ：フォルダ内のxlsx一覧（新しい順）
+function listImportFiles() {
+  const folder = importFolder_();
+  const out = [];
+  const it = folder.getFiles();
+  while (it.hasNext()) {
+    const f = it.next();
+    if (/\.xlsx$/i.test(f.getName())) {
+      out.push({ id: f.getId(), name: f.getName(), updated: Utilities.formatDate(f.getLastUpdated(), TZ, 'yyyy-MM-dd HH:mm') });
+    }
+  }
+  out.sort(function (a, b) { return a.updated < b.updated ? 1 : -1; });
+  return { folder: folder.getName(), files: out };
+}
+
+// ダイアログから呼ぶ：指定したxlsxを商品マスタに取り込む
+function importProducts(fileId) {
+  const src = DriveApp.getFileById(fileId);
+  const folder = importFolder_();
+  // xlsx → 一時スプレッドシートに変換して読む
+  const tmp = Drive.Files.create(
+    { name: '_tmp_商品マスタ取込', mimeType: MimeType.GOOGLE_SHEETS, parents: [folder.getId()] },
+    src.getBlob()
+  );
+  let values;
+  try {
+    values = SpreadsheetApp.openById(tmp.id).getSheets()[0].getDataRange().getValues();
+  } finally {
+    DriveApp.getFileById(tmp.id).setTrashed(true);
+  }
+
+  // 見出し行を探す（先頭10行以内）
+  let hr = -1;
+  for (let i = 0; i < Math.min(10, values.length); i++) {
+    if (values[i].some(function (v) { return String(v).trim() === '商品コード'; })) { hr = i; break; }
+  }
+  if (hr < 0) throw new Error('「商品コード」の見出しが見つかりません（1枚目のシートを確認してください）');
+  const head = values[hr].map(function (v) { return String(v).trim(); });
+  const col = function (re) { for (let i = 0; i < head.length; i++) if (re.test(head[i])) return i; return -1; };
+  const cCode = col(/^商品コード$/), cName = col(/^商品名/), cUnit = col(/^単位名?/), cKubun = col(/^生産区分略称$/);
+  if (cName < 0) throw new Error('「商品名」の見出しが見つかりません');
+
+  const seen = {};
+  const rows = [];
+  values.slice(hr + 1).forEach(function (r) {
+    const code = String(r[cCode] === undefined ? '' : r[cCode]).trim();
+    if (!code || seen[code]) return;
+    seen[code] = true;
+    rows.push([code, kanaToZen_(String(r[cName]).trim()),
+      cUnit >= 0 ? kanaToZen_(String(r[cUnit]).trim()) : '',
+      cKubun >= 0 ? String(r[cKubun]).trim() : '']);
+  });
+  if (!rows.length) throw new Error('取り込めるデータがありません');
+
+  let sh = getSS_().getSheetByName(SH.products);
+  if (!sh) sh = getSS_().insertSheet(SH.products);
+  sh.clearContents();
+  if (sh.getMaxRows() < rows.length + 1) sh.insertRowsAfter(sh.getMaxRows(), rows.length + 1 - sh.getMaxRows());
+  sh.getRange(1, 1, sh.getMaxRows(), 1).setNumberFormat('@');
+  sh.getRange(1, 1, 1, 4).setValues([COLS.products]).setFontWeight('bold').setBackground('#f0efec');
+  sh.setFrozenRows(1);
+  sh.getRange(2, 1, rows.length, 4).setValues(rows);
+  PropertiesService.getScriptProperties().setProperty('PRODUCTS_VERSION', String(Date.now()));
+  return { count: rows.length, name: src.getName() };
+}
+
+// 半角カナだけを全角に（濁点・半濁点は結合）。英数字はそのまま
+function kanaToZen_(s) {
+  return s.replace(/[\uFF61-\uFF9F]+/g, function (m) { return m.normalize('NFKC'); });
+}
+
+const IMPORT_HTML_ = [
+  '<style>body{font-family:sans-serif;font-size:13px;margin:0;padding:4px 8px}',
+  'li{list-style:none;padding:6px 4px;border-bottom:1px solid #eee}ul{padding:0;margin:8px 0;max-height:250px;overflow:auto}',
+  'button{padding:6px 16px;border-radius:16px;border:0;background:#0071e3;color:#fff;cursor:pointer}',
+  'button:disabled{opacity:.5}.muted{color:#666;font-size:12px}#msg{margin-top:10px;white-space:pre-wrap}</style>',
+  '<div id="info" class="muted">読み込み中…</div><ul id="list"></ul>',
+  '<button id="go" disabled>選択したファイルを取り込む</button><div id="msg"></div>',
+  '<script>',
+  'var sel="";',
+  'google.script.run.withSuccessHandler(function(r){',
+  ' document.getElementById("info").textContent="フォルダ「"+r.folder+"」内のxlsx（新しい順）";',
+  ' var ul=document.getElementById("list");',
+  ' if(!r.files.length){ul.innerHTML="<li>xlsxがありません。フォルダにファイルを置いてください。</li>";return;}',
+  ' r.files.forEach(function(f,i){var li=document.createElement("li");',
+  '  li.innerHTML="<label><input type=radio name=f value=\""+f.id+"\"> "+f.name.replace(/</g,"&lt;")+" <span class=muted>（"+f.updated+"）</span></label>";',
+  '  ul.appendChild(li);});',
+  ' ul.addEventListener("change",function(e){sel=e.target.value;document.getElementById("go").disabled=false;});',
+  '}).withFailureHandler(function(e){document.getElementById("info").textContent="エラー："+e.message;}).listImportFiles();',
+  'document.getElementById("go").onclick=function(){',
+  ' var b=this;b.disabled=true;document.getElementById("msg").textContent="取り込み中…（数十秒かかります）";',
+  ' google.script.run.withSuccessHandler(function(r){',
+  '  document.getElementById("msg").textContent="完了："+r.name+" から "+r.count+" 件を取り込みました。\n各PCで画面を開き直すと反映されます。";',
+  ' }).withFailureHandler(function(e){b.disabled=false;document.getElementById("msg").textContent="エラー："+e.message;}).importProducts(sel);',
+  '};',
+  '</script>',
+].join('\n');
