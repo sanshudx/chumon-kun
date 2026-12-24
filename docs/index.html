@@ -123,6 +123,7 @@ table.po td.c-date,table.po td.c-qty{text-align:center}
   <nav class="tabs">
     <button data-tab="input" class="on">注文書作成</button>
     <button data-tab="history">履歴</button>
+    <button data-tab="products">商品マスタ</button>
   </nav>
   <div class="right">
     <span id="modeLabel"></span>
@@ -190,6 +191,26 @@ table.po td.c-date,table.po td.c-qty{text-align:center}
         <tbody id="hRows"><tr><td colspan="7" class="muted">検索してください</td></tr></tbody>
       </table>
       <p class="muted" id="hCount"></p>
+    </div>
+  </section>
+
+  <!-- 商品マスタ -->
+  <section id="tab-products" class="hidden">
+    <div class="card">
+      <h2>現在の商品マスタ</h2>
+      <p id="pmCurrent" class="muted">読み込み中…</p>
+      <p id="pmBackup" class="muted"></p>
+      <button class="btn small hidden" id="btnRestore">前回の商品マスタに戻す</button>
+    </div>
+    <div class="card">
+      <h2>商品マスタの取り込み</h2>
+      <p class="muted">カクテルから出力した単価マスタ（xlsx）を選んでください。1枚目のシートの「商品コード」「商品名１」「単位名」「生産区分略称」列を読み込み、現在の商品マスタを丸ごと置き換えます。半角カナは全角に変換します。</p>
+      <input type="file" id="pmFile" accept=".xlsx,.xls" style="width:auto;border:0;padding:0">
+      <div id="pmPreview" class="hidden" style="margin-top:16px">
+        <p id="pmSummary"></p>
+        <table class="list"><thead><tr><th>商品コード</th><th>商品名</th><th>単位</th><th>生産区分</th></tr></thead><tbody id="pmRows"></tbody></table>
+        <div class="btns" style="margin-top:12px"><button class="btn primary" id="btnImport">この内容で取り込む</button></div>
+      </div>
     </div>
   </section>
 </main>
@@ -326,6 +347,8 @@ const mockDb = {
     ],
   },
   orders: [],
+  pv: 'mock1', backup: null,
+  pinfo: { count: 5, file: 'モック', at: '2026-12-24 12:00', backup: null },
   products: [
     ['1101061', 'バラ  献上煎餅', '枚', '完成仕入'],
     ['7379111', '統一 GZ袋 萬葉(大)', '枚', '完成仕入'],
@@ -337,8 +360,22 @@ const mockDb = {
 async function mockApi(action, p) {
   await sleep(120);
   if (action === 'auth') return { ok: true, token: 'mock', exp: Date.now() + 30 * 864e5 };
-  if (action === 'masters') return Object.assign({ ok: true, productsVersion: 'mock1' }, JSON.parse(JSON.stringify(mockDb.masters)));
-  if (action === 'products') return { ok: true, version: 'mock1', items: mockDb.products };
+  if (action === 'masters') return Object.assign({ ok: true, productsVersion: mockDb.pv, productsInfo: mockDb.pinfo }, JSON.parse(JSON.stringify(mockDb.masters)));
+  if (action === 'products') return { ok: true, version: mockDb.pv, items: mockDb.products };
+  if (action === 'importProducts') {
+    mockDb.backup = { items: mockDb.products, file: mockDb.pinfo.file, at: mockDb.pinfo.at };
+    mockDb.products = p.items; mockDb.pv = 'v' + Date.now();
+    mockDb.pinfo = { count: p.items.length, file: p.fileName, at: new Date().toLocaleString('sv-SE').slice(0, 16), backup: { count: mockDb.backup.items.length, file: mockDb.backup.file, at: mockDb.backup.at } };
+    return { ok: true, count: p.items.length, info: mockDb.pinfo, version: mockDb.pv };
+  }
+  if (action === 'restoreProducts') {
+    if (!mockDb.backup) throw new Error('前回の商品マスタがありません');
+    const cur = { items: mockDb.products, file: mockDb.pinfo.file, at: mockDb.pinfo.at };
+    mockDb.products = mockDb.backup.items; mockDb.pv = 'v' + Date.now();
+    mockDb.pinfo = { count: mockDb.products.length, file: mockDb.backup.file, at: mockDb.backup.at, backup: { count: cur.items.length, file: cur.file, at: cur.at } };
+    mockDb.backup = cur;
+    return { ok: true, info: mockDb.pinfo, version: mockDb.pv };
+  }
   if (action === 'save') {
     const errs = validate(p.order, mockDb.masters);
     if (errs.length) throw new Error(errs.join('\n'));
@@ -394,6 +431,7 @@ async function loadMasters() {
   const r = await call(() => apiGet('masters'));
   M = { settings: r.settings, suppliers: r.suppliers, staff: r.staff, dests: r.dests };
   renderMasters();
+  renderProductsInfo(r.productsInfo);
   loadProducts(r.productsVersion || '');
 }
 
@@ -415,6 +453,81 @@ async function loadProducts(version) {
     else toast('商品マスタを読み込めませんでした。品名は手入力してください');
   }
 }
+/* ----- 商品マスタの取り込み（画面から） ----- */
+const XLSX_URL = 'https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js';
+let pmItems = null, pmFileName = '';
+function loadXlsxLib() {
+  if (window.XLSX) return Promise.resolve();
+  return new Promise((ok, ng) => {
+    const sc = document.createElement('script');
+    sc.src = XLSX_URL; sc.onload = ok; sc.onerror = () => ng(new Error('xlsx読込ライブラリを取得できませんでした（ネット接続を確認してください）'));
+    document.head.appendChild(sc);
+  });
+}
+const kanaToZen = s => s.replace(/[\uFF61-\uFF9F]+/g, m => m.normalize('NFKC'));
+function renderProductsInfo(info) {
+  if (!info) return;
+  const n = x => Number(x || 0).toLocaleString();
+  $('pmCurrent').textContent = info.count
+    ? `${n(info.count)}件　取込元：${info.file || '不明'}　${info.at || ''}`
+    : '未登録（品名の自動入力は使えません）';
+  $('pmBackup').textContent = info.backup ? `前回：${n(info.backup.count)}件　取込元：${info.backup.file || '不明'}　${info.backup.at || ''}` : '';
+  $('btnRestore').classList.toggle('hidden', !info.backup);
+}
+async function parseProductFile(file) {
+  pmItems = null; $('pmPreview').classList.add('hidden');
+  if (!file) return;
+  busy(true);
+  try {
+    await loadXlsxLib();
+    const wb = XLSX.read(await file.arrayBuffer(), { type: 'array' });
+    const ws = wb.Sheets[wb.SheetNames[0]];
+    const rows = XLSX.utils.sheet_to_json(ws, { header: 1, raw: false, defval: '' });
+    const hr = rows.slice(0, 10).findIndex(r => r.some(v => String(v).trim() === '商品コード'));
+    if (hr < 0) throw new Error('1枚目のシートに「商品コード」の見出しがありません。カクテルの単価マスタか確認してください。');
+    const head = rows[hr].map(v => String(v).trim());
+    const col = re => head.findIndex(v => re.test(v));
+    const cCode = col(/^商品コード$/), cName = col(/^商品名/), cUnit = col(/^単位名?/), cKubun = col(/^生産区分略称$/);
+    if (cName < 0) throw new Error('1枚目のシートに「商品名」の見出しがありません。');
+    const seen = new Set(); const items = [];
+    rows.slice(hr + 1).forEach(r => {
+      const code = String(r[cCode] ?? '').trim();
+      if (!code || seen.has(code)) return;
+      seen.add(code);
+      items.push([code, kanaToZen(String(r[cName] ?? '').trim()),
+        cUnit >= 0 ? kanaToZen(String(r[cUnit] ?? '').trim()) : '', cKubun >= 0 ? String(r[cKubun] ?? '').trim() : '']);
+    });
+    if (items.length < 100) throw new Error(`読み込めた商品が${items.length}件しかありません。ファイルを確認してください。`);
+    pmItems = items; pmFileName = file.name;
+    $('pmSummary').textContent = `${file.name}（シート「${wb.SheetNames[0]}」）から ${items.length.toLocaleString()}件を読み込みました。先頭5件：`;
+    const tb = $('pmRows'); tb.innerHTML = '';
+    items.slice(0, 5).forEach(it => { const tr = h('tr'); it.forEach(v => tr.appendChild(h('td', null, v))); tb.appendChild(tr); });
+    $('pmPreview').classList.remove('hidden');
+  } catch (e) {
+    alert(e.message || String(e)); $('pmFile').value = '';
+  } finally { busy(false); }
+}
+async function importProducts() {
+  if (!pmItems) return;
+  if (!confirm(`商品マスタを ${pmItems.length.toLocaleString()}件 で置き換えます。よろしいですか？\n（現在の商品マスタは「前回」として残ります）`)) return;
+  let r;
+  try { r = await call(() => apiPost('importProducts', { fileName: pmFileName, items: pmItems })); } catch (e) { return; }
+  const map = {}; pmItems.forEach(([c, n, u, k]) => { map[c] = [n, u, k]; });
+  P = map; store.set(PRODUCTS_KEY, { version: r.version, map });
+  renderProductsInfo(r.info);
+  pmItems = null; $('pmFile').value = ''; $('pmPreview').classList.add('hidden');
+  toast(`${r.count.toLocaleString()}件を取り込みました`);
+}
+async function restoreProducts() {
+  if (!confirm('前回の商品マスタに戻します。よろしいですか？\n（現在の商品マスタは「前回」に入れ替わるので、もう一度押すと元に戻せます）')) return;
+  let r;
+  try { r = await call(() => apiPost('restoreProducts')); } catch (e) { return; }
+  store.del(PRODUCTS_KEY);
+  renderProductsInfo(r.info);
+  await loadProducts(r.version);
+  toast('前回の商品マスタに戻しました');
+}
+
 const normCode = v => (v || '').normalize('NFKC').replace(/\s/g, '');
 // fill=false：品名入力中はヒントの更新だけ（品名は書き換えない）
 function lookupRow(tr, fill = true) {
@@ -852,6 +965,7 @@ function switchTab(name) {
   document.querySelectorAll('nav.tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === name));
   $('tab-input').classList.toggle('hidden', name !== 'input');
   $('tab-history').classList.toggle('hidden', name !== 'history');
+  $('tab-products').classList.toggle('hidden', name !== 'products');
 }
 document.querySelectorAll('nav.tabs button').forEach(b => b.onclick = () => switchTab(b.dataset.tab));
 $('issueDate').addEventListener('input', updateHints);
@@ -861,6 +975,9 @@ $('btnClear').onclick = () => { if (confirm('入力内容をクリアします�
 $('btnPreview').onclick = previewFromForm;
 $('btnPrint').onclick = saveAndPrint;
 $('btnSearch').onclick = searchHistory;
+$('pmFile').addEventListener('change', e => parseProductFile(e.target.files[0]));
+$('btnImport').onclick = importProducts;
+$('btnRestore').onclick = restoreProducts;
 $('btnReload').onclick = () => loadMasters().then(() => toast('マスタを再読込しました')).catch(() => {});
 $('pvClose').onclick = closePreview;
 $('pvPrint').onclick = () => pvAction && pvAction();

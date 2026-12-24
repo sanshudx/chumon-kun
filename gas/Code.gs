@@ -7,6 +7,8 @@
  * GET  ?action=history&token=...&from=&to=&supplierId=&item=&code=
  * GET  ?action=order&token=...&id=...
  * GET  ?action=products&token=...        … 商品マスタ（品名自動入力用）
+ * POST payload={"action":"importProducts","token":"...","fileName":"...","items":[[code,name,unit,kubun],...]}
+ * POST payload={"action":"restoreProducts","token":"..."}
  * POST payload={"action":"auth","passcode":"..."}
  * POST payload={"action":"save","token":"...","order":{...}}
  */
@@ -120,6 +122,8 @@ function doPost(e) {
     verify_(p.token);
     switch (p.action) {
       case 'save': return saveOrder_(p.order || {});
+      case 'importProducts': return importProductsApi_(p);
+      case 'restoreProducts': return restoreProductsApi_();
       default: throw err_('不明なactionです: ' + p.action);
     }
   });
@@ -193,6 +197,7 @@ function getMasters_() {
     staff: active_(rows_('staff')).map(staffObj_),
     dests: active_(rows_('dests')).map(destObj_),
     productsVersion: productsVersion_(),
+    productsInfo: productsInfo_(),
   };
 }
 
@@ -383,11 +388,12 @@ function str_(v) {
 function dateStr_(v) { return str_(v).slice(0, 10); }
 
 /* ===================== 商品マスタ ===================== */
+// 画面（注文くん）からxlsxを読み込んで送る方式。直前の状態は「商品マスタ_前回」に残す。
 
-// スプレッドシートを開いたときにメニューを追加
+const PRODUCTS_BACKUP = '商品マスタ_前回';
+
 function onOpen() {
   SpreadsheetApp.getUi().createMenu('注文くん')
-    .addItem('商品マスタ取込', 'showImportDialog')
     .addItem('商品マスタの手修正を画面に反映', 'bumpProductsVersion')
     .addToUi();
 }
@@ -396,10 +402,32 @@ function productsVersion_() {
   return PropertiesService.getScriptProperties().getProperty('PRODUCTS_VERSION') || '';
 }
 
+function setProductsInfo_(info) {
+  const props = PropertiesService.getScriptProperties();
+  props.setProperty('PRODUCTS_VERSION', String(Date.now()));
+  props.setProperty('PRODUCTS_INFO', JSON.stringify(info));
+}
+
+function productsInfo_() {
+  const ss = getSS_();
+  const sh = ss.getSheetByName(SH.products);
+  let info = {};
+  try { info = JSON.parse(PropertiesService.getScriptProperties().getProperty('PRODUCTS_INFO') || '{}'); } catch (e) {}
+  const bk = ss.getSheetByName(PRODUCTS_BACKUP);
+  return {
+    count: sh ? Math.max(0, sh.getLastRow() - 1) : 0,
+    file: info.file || '', at: info.at || '',
+    backup: bk ? { count: Math.max(0, bk.getLastRow() - 1), file: info.backupFile || '', at: info.backupAt || '' } : null,
+  };
+}
+
 function bumpProductsVersion() {
-  PropertiesService.getScriptProperties().setProperty('PRODUCTS_VERSION', String(Date.now()));
+  const info = productsInfo_();
+  setProductsInfo_({ file: '（手修正）', at: nowStr_(), backupFile: info.backup ? info.backup.file : '', backupAt: info.backup ? info.backup.at : '' });
   SpreadsheetApp.getUi().alert('反映しました。各PCで画面を開き直すと新しい商品マスタが読み込まれます。');
 }
+
+function nowStr_() { return Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd HH:mm'); }
 
 function getProducts_() {
   const sh = getSS_().getSheetByName(SH.products);
@@ -410,143 +438,68 @@ function getProducts_() {
       if (code) items.push([code, str_(r[1]), str_(r[2]), str_(r[3])]);
     });
   }
-  return { version: productsVersion_(), items: items };
+  return { version: productsVersion_(), info: productsInfo_(), items: items };
 }
 
-// 取込ダイアログ（フォルダ内のxlsxから選択）
-function showImportDialog() {
-  const html = HtmlService.createHtmlOutput(IMPORT_HTML_).setWidth(520).setHeight(420);
-  SpreadsheetApp.getUi().showModalDialog(html, '商品マスタ取込');
-}
-
-function importFolder_() {
-  const parents = DriveApp.getFileById(getSS_().getId()).getParents();
-  if (!parents.hasNext()) throw new Error('注文くんDBの保存フォルダが見つかりません');
-  return parents.next();
-}
-
-// ダイアログから呼ぶ：フォルダ内のxlsx一覧（新しい順）
-function listImportFiles() {
-  const folder = importFolder_();
-  const out = [];
-  const it = folder.getFiles();
-  while (it.hasNext()) {
-    const f = it.next();
-    if (/\.xlsx$/i.test(f.getName())) {
-      out.push({ id: f.getId(), name: f.getName(), updated: Utilities.formatDate(f.getLastUpdated(), TZ, 'yyyy-MM-dd HH:mm') });
-    }
-  }
-  out.sort(function (a, b) { return a.updated < b.updated ? 1 : -1; });
-  return { folder: folder.getName(), files: out };
-}
-
-// ダイアログから呼ぶ：指定したxlsxを商品マスタに取り込む
-function importProducts(fileId) {
-  const src = DriveApp.getFileById(fileId);
-  const folder = importFolder_();
-  // xlsx → 一時スプレッドシートに変換して読む
-  const tmp = Drive.Files.create(
-    { name: '_tmp_商品マスタ取込', mimeType: MimeType.GOOGLE_SHEETS, parents: [folder.getId()] },
-    src.getBlob()
-  );
-  let values;
-  try {
-    values = SpreadsheetApp.openById(tmp.id).getSheets()[0].getDataRange().getValues();
-  } finally {
-    DriveApp.getFileById(tmp.id).setTrashed(true);
-  }
-
-  // 見出し行を探す（先頭10行以内）
-  let hr = -1;
-  for (let i = 0; i < Math.min(10, values.length); i++) {
-    if (values[i].some(function (v) { return String(v).trim() === '商品コード'; })) { hr = i; break; }
-  }
-  if (hr < 0) throw new Error('「商品コード」の見出しが見つかりません（1枚目のシートを確認してください）');
-  const head = values[hr].map(function (v) { return String(v).trim(); });
-  const col = function (re) { for (let i = 0; i < head.length; i++) if (re.test(head[i])) return i; return -1; };
-  const cCode = col(/^商品コード$/), cName = col(/^商品名/), cUnit = col(/^単位名?/), cKubun = col(/^生産区分略称$/);
-  if (cName < 0) throw new Error('「商品名」の見出しが見つかりません');
-
+// POST action=importProducts  { fileName, items:[[code,name,unit,kubun],...] }
+function importProductsApi_(p) {
+  const items = Array.isArray(p.items) ? p.items : [];
   const seen = {};
   const rows = [];
-  values.slice(hr + 1).forEach(function (r) {
-    const code = String(r[cCode] === undefined ? '' : r[cCode]).trim();
+  items.forEach(function (r) {
+    if (!Array.isArray(r)) return;
+    const code = String(r[0] === undefined ? '' : r[0]).trim();
     if (!code || seen[code]) return;
     seen[code] = true;
-    rows.push([code, kanaToZen_(String(r[cName]).trim()),
-      cUnit >= 0 ? kanaToZen_(String(r[cUnit]).trim()) : '',
-      cKubun >= 0 ? String(r[cKubun]).trim() : '']);
+    rows.push([code, String(r[1] || '').trim(), String(r[2] || '').trim(), String(r[3] || '').trim()]);
   });
-  if (!rows.length) throw new Error('取り込めるデータがありません');
+  if (rows.length < 100) throw err_('取り込める行が少なすぎます（' + rows.length + '件）。ファイルを確認してください');
 
-  let sh = getSS_().getSheetByName(SH.products);
-  if (!sh) sh = getSS_().insertSheet(SH.products);
-  sh.clearContents();
-  if (sh.getMaxRows() < rows.length + 1) sh.insertRowsAfter(sh.getMaxRows(), rows.length + 1 - sh.getMaxRows());
-  sh.getRange(1, 1, sh.getMaxRows(), 1).setNumberFormat('@');
-  sh.getRange(1, 1, 1, 4).setValues([COLS.products]).setFontWeight('bold').setBackground('#f0efec');
-  sh.setFrozenRows(1);
-  sh.getRange(2, 1, rows.length, 4).setValues(rows);
-  PropertiesService.getScriptProperties().setProperty('PRODUCTS_VERSION', String(Date.now()));
-  return { count: rows.length, name: src.getName() };
+  const lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    const ss = getSS_();
+    const before = productsInfo_();
+    let sh = ss.getSheetByName(SH.products);
+    // 直前の商品マスタを退避
+    if (sh && sh.getLastRow() > 1) {
+      const old = ss.getSheetByName(PRODUCTS_BACKUP);
+      if (old) ss.deleteSheet(old);
+      sh.copyTo(ss).setName(PRODUCTS_BACKUP);
+    }
+    if (!sh) sh = ss.insertSheet(SH.products);
+    sh.clearContents();
+    if (sh.getMaxRows() < rows.length + 1) sh.insertRowsAfter(sh.getMaxRows(), rows.length + 1 - sh.getMaxRows());
+    sh.getRange(1, 1, sh.getMaxRows(), 1).setNumberFormat('@');
+    sh.getRange(1, 1, 1, 4).setValues([COLS.products]).setFontWeight('bold').setBackground('#f0efec');
+    sh.setFrozenRows(1);
+    sh.getRange(2, 1, rows.length, 4).setValues(rows);
+    setProductsInfo_({ file: String(p.fileName || ''), at: nowStr_(), backupFile: before.file, backupAt: before.at });
+    return { count: rows.length, info: productsInfo_(), version: productsVersion_() };
+  } finally {
+    lock.releaseLock();
+  }
 }
 
-// 半角カナだけを全角に（濁点・半濁点は結合）。英数字はそのまま
-function kanaToZen_(s) {
-  return s.replace(/[\uFF61-\uFF9F]+/g, function (m) { return m.normalize('NFKC'); });
-}
-
-const IMPORT_HTML_ = `
-<style>
-body{font-family:sans-serif;font-size:13px;margin:0;padding:4px 8px}
-ul{padding:0;margin:8px 0;max-height:250px;overflow:auto}
-li{list-style:none;padding:6px 4px;border-bottom:1px solid #eee}
-button{padding:6px 16px;border-radius:16px;border:0;background:#0071e3;color:#fff;cursor:pointer}
-button:disabled{opacity:.5}
-.muted{color:#666;font-size:12px}
-#msg{margin-top:10px;white-space:pre-wrap}
-</style>
-<div id="info" class="muted">読み込み中…</div>
-<ul id="list"></ul>
-<button id="go" disabled>選択したファイルを取り込む</button>
-<div id="msg"></div>
-<script>
-var sel = '';
-var info = document.getElementById('info');
-var ul = document.getElementById('list');
-var go = document.getElementById('go');
-var msg = document.getElementById('msg');
-google.script.run
-  .withSuccessHandler(function (r) {
-    info.textContent = 'フォルダ「' + r.folder + '」内のxlsx（新しい順）';
-    if (!r.files.length) { ul.textContent = 'xlsxがありません。フォルダにファイルを置いてください。'; return; }
-    r.files.forEach(function (f) {
-      var li = document.createElement('li');
-      var lb = document.createElement('label');
-      var rb = document.createElement('input');
-      rb.type = 'radio'; rb.name = 'f'; rb.value = f.id;
-      rb.onchange = function () { sel = f.id; go.disabled = false; };
-      var sp = document.createElement('span');
-      sp.className = 'muted';
-      sp.textContent = '（' + f.updated + '）';
-      lb.appendChild(rb);
-      lb.appendChild(document.createTextNode(' ' + f.name + ' '));
-      lb.appendChild(sp);
-      li.appendChild(lb);
-      ul.appendChild(li);
+// POST action=restoreProducts  前回の商品マスタと入れ替える（もう一度実行すると元に戻る）
+function restoreProductsApi_() {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    const ss = getSS_();
+    const bk = ss.getSheetByName(PRODUCTS_BACKUP);
+    if (!bk) throw err_('前回の商品マスタがありません');
+    const cur = ss.getSheetByName(SH.products);
+    const before = productsInfo_();
+    if (cur) cur.setName('_tmp_商品マスタ');
+    bk.setName(SH.products);
+    if (cur) cur.setName(PRODUCTS_BACKUP);
+    setProductsInfo_({
+      file: before.backup ? before.backup.file : '', at: before.backup ? before.backup.at : '',
+      backupFile: before.file, backupAt: before.at,
     });
-  })
-  .withFailureHandler(function (e) { info.textContent = 'エラー：' + e.message; })
-  .listImportFiles();
-go.onclick = function () {
-  go.disabled = true;
-  msg.textContent = '取り込み中…（数十秒かかります）';
-  google.script.run
-    .withSuccessHandler(function (r) {
-      msg.textContent = '完了：' + r.name + ' から ' + r.count + ' 件を取り込みました。\\n各PCで画面を開き直すと反映されます。';
-    })
-    .withFailureHandler(function (e) { go.disabled = false; msg.textContent = 'エラー：' + e.message; })
-    .importProducts(sel);
-};
-</script>
-`;
+    return { info: productsInfo_(), version: productsVersion_() };
+  } finally {
+    lock.releaseLock();
+  }
+}
