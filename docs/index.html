@@ -62,6 +62,22 @@ table.list td.ops{white-space:nowrap;text-align:right}
 #toast{position:fixed;left:50%;bottom:28px;transform:translateX(-50%);background:#1d1d1f;color:#fff;padding:10px 18px;border-radius:12px;font-size:13px;z-index:80;opacity:0;transition:opacity .2s;pointer-events:none;max-width:80vw;white-space:pre-wrap}
 #toast.show{opacity:1}
 
+.seg{display:inline-flex;background:#e8e8ed;border-radius:980px;padding:3px;gap:2px;margin-bottom:16px;flex-wrap:wrap}
+.seg button{border:0;background:none;padding:6px 16px;border-radius:980px;cursor:pointer;color:var(--text)}
+.seg button.on{background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.12);font-weight:600}
+.mbar{display:flex;align-items:center;gap:12px;margin-bottom:12px}
+.mbar .sp{margin-left:auto}
+table.list tr.off td{color:#aeaeb2}
+.tag{display:inline-block;font-size:11px;padding:1px 8px;border-radius:980px;background:#e8e8ed;color:var(--sub)}
+.tag.on{background:#e5f4e4;color:#1b7f2a}
+.iconbtn{border:0;background:#f5f5f7;border-radius:8px;width:28px;height:28px;cursor:pointer;color:var(--text)}
+.iconbtn:disabled{opacity:.3;cursor:default}
+.modal{background:#fff;border-radius:18px;padding:24px;width:min(560px,92vw);max-height:90vh;overflow:auto;box-shadow:0 10px 40px rgba(0,0,0,.12)}
+.modal h2{margin:0 0 16px;font-size:17px}
+.modal .grid{grid-template-columns:1fr 1fr}
+.modal .full{grid-column:1/-1}
+.req{color:var(--red)}
+
 /* ===== 印刷プレビュー ===== */
 #preview{position:fixed;inset:0;z-index:40;background:#e8e8ed;overflow:auto;display:none}
 #preview.show{display:block}
@@ -123,7 +139,7 @@ table.po td.c-date,table.po td.c-qty{text-align:center}
   <nav class="tabs">
     <button data-tab="input" class="on">注文書作成</button>
     <button data-tab="history">履歴</button>
-    <button data-tab="products">商品マスタ</button>
+    <button data-tab="masters">マスタ管理</button>
   </nav>
   <div class="right">
     <span id="modeLabel"></span>
@@ -194,20 +210,65 @@ table.po td.c-date,table.po td.c-qty{text-align:center}
     </div>
   </section>
 
-  <!-- 商品マスタ -->
-  <section id="tab-products" class="hidden">
-    <div class="card">
-      <h2>現在の商品マスタ</h2>
-      <p id="pmCurrent">読み込み中…</p>
+  <!-- マスタ管理 -->
+  <section id="tab-masters" class="hidden">
+    <div class="seg" id="mSeg">
+      <button data-m="suppliers" class="on">仕入先</button>
+      <button data-m="staff">発注担当</button>
+      <button data-m="dests">納品先</button>
+      <button data-m="products">商品マスタ</button>
+      <button data-m="settings">設定</button>
     </div>
-    <div class="card">
-      <h2>商品マスタの取り込み</h2>
-      <p class="muted">カクテルから出力した単価マスタ（xlsx）を選んでください。1枚目のシートの「商品コード」「商品名１」列を読み込み、現在の商品マスタを丸ごと置き換えます。半角カナは全角に変換します。</p>
-      <input type="file" id="pmFile" accept=".xlsx,.xls" style="width:auto;border:0;padding:0">
-      <div id="pmPreview" class="hidden" style="margin-top:16px">
-        <p id="pmSummary"></p>
-        <table class="list"><thead><tr><th>商品コード</th><th>商品名</th></tr></thead><tbody id="pmRows"></tbody></table>
-        <div class="btns" style="margin-top:12px"><button class="btn primary" id="btnImport">この内容で取り込む</button></div>
+
+    <div class="card" id="mList">
+      <div class="mbar">
+        <label class="muted" style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="mShowOff" style="width:auto"> 無効も表示</label>
+        <span class="muted" id="mNote"></span>
+        <button class="btn primary small sp" id="btnMAdd">＋ 追加</button>
+      </div>
+      <table class="list"><thead id="mHead"></thead><tbody id="mRows"></tbody></table>
+    </div>
+
+    <div id="mProducts" class="hidden">
+      <div class="card">
+        <h2>現在の商品マスタ</h2>
+        <p id="pmCurrent">読み込み中…</p>
+      </div>
+      <div class="card">
+        <h2>商品マスタの取り込み</h2>
+        <p class="muted">カクテルから出力した単価マスタ（xlsx）を選んでください。1枚目のシートの「商品コード」「商品名１」列を読み込み、現在の商品マスタを丸ごと置き換えます。半角カナは全角に変換します。</p>
+        <input type="file" id="pmFile" accept=".xlsx,.xls" style="width:auto;border:0;padding:0">
+        <div id="pmPreview" class="hidden" style="margin-top:16px">
+          <p id="pmSummary"></p>
+          <table class="list"><thead><tr><th>商品コード</th><th>商品名</th></tr></thead><tbody id="pmRows"></tbody></table>
+          <div class="btns" style="margin-top:12px"><button class="btn primary" id="btnImport">この内容で取り込む</button></div>
+        </div>
+      </div>
+    </div>
+
+    <div id="mSettings" class="hidden">
+      <div class="card">
+        <h2>注文書の固定項目</h2>
+        <div class="grid" style="grid-template-columns:1fr 2fr">
+          <label class="f">自社郵便番号<input id="sZip"></label>
+          <label class="f">自社住所<input id="sAddress"></label>
+          <label class="f" style="grid-column:1/-1">自社名<input id="sName"></label>
+          <label class="f" style="grid-column:1/-1">挨拶文1<input id="sG1"></label>
+          <label class="f" style="grid-column:1/-1">挨拶文2<input id="sG2"></label>
+          <label class="f" style="grid-column:1/-1">挨拶文3<input id="sG3"></label>
+          <label class="f" style="grid-column:1/-1">時間帯の選択肢（カンマ区切り）<input id="sSlots" placeholder="指定なし,午前中,午後"></label>
+        </div>
+        <div class="btns" style="margin-top:16px"><button class="btn primary" id="btnSaveSettings">保存</button></div>
+      </div>
+      <div class="card">
+        <h2>パスコードの変更</h2>
+        <p class="muted">変更すると、他のPCでは次に開いたときに新しいパスコードの入力が必要になります。</p>
+        <div class="grid">
+          <label class="f">現在のパスコード<input type="password" id="pwCur" autocomplete="current-password"></label>
+          <label class="f">新しいパスコード（4文字以上）<input type="password" id="pwNew" autocomplete="new-password"></label>
+          <label class="f">新しいパスコード（確認）<input type="password" id="pwNew2" autocomplete="new-password"></label>
+        </div>
+        <div class="btns" style="margin-top:16px"><button class="btn primary" id="btnPasscode">変更する</button></div>
       </div>
     </div>
   </section>
@@ -232,6 +293,17 @@ table.po td.c-date,table.po td.c-qty{text-align:center}
     <input type="password" id="passcode" autocomplete="current-password">
     <button class="btn primary" id="btnLogin">ログイン</button>
     <div class="msg" id="loginMsg"></div>
+  </div>
+</div>
+<div class="overlay hidden" id="mEdit">
+  <div class="modal">
+    <h2 id="mEditTitle"></h2>
+    <div class="grid" id="mEditFields"></div>
+    <p class="muted" id="mEditHint"></p>
+    <div class="btns" style="margin-top:16px">
+      <button class="btn" id="btnMCancel">キャンセル</button>
+      <button class="btn primary" id="btnMSave">保存</button>
+    </div>
   </div>
 </div>
 <div class="overlay hidden" id="busy"><div>処理中…</div></div>
@@ -355,10 +427,55 @@ const mockDb = {
     ['0123456', '先頭ゼロのテスト品'],
   ],
 };
+// モック：マスタ管理用の全件データ（有効・並び順付き）
+mockDb.admin = {
+  suppliers: mockDb.masters.suppliers.map((x, i) => ({ id: x.id, label: x.label, name: x.name, p1: x.persons[0] || '', p2: x.persons[1] || '', p3: x.persons[2] || '', active: true, order: i + 1 })),
+  staff: mockDb.masters.staff.map((x, i) => Object.assign({}, x, { active: true, order: i + 1 })),
+  dests: mockDb.masters.dests.map((x, i) => Object.assign({}, x, { active: true, order: i + 1 })),
+};
+mockDb.settingsRaw = { companyZip: '344-0014', companyAddress: '埼玉県春日部市豊野町２丁目８－３', companyName: '三州製菓株式会社',
+  greeting1: mockDb.masters.settings.greetings[0], greeting2: mockDb.masters.settings.greetings[1], greeting3: mockDb.masters.settings.greetings[2], timeSlots: '指定なし,午前中,午後' };
+mockDb.passcode = 'mock';
+function mockMasters() {
+  const act = k => mockDb.admin[k].filter(x => x.active).sort((a, b) => a.order - b.order);
+  const st = mockDb.settingsRaw;
+  return {
+    settings: { companyZip: st.companyZip, companyAddress: st.companyAddress, companyName: st.companyName,
+      greetings: [st.greeting1, st.greeting2, st.greeting3].filter(Boolean), timeSlots: st.timeSlots.split(',').filter(Boolean) },
+    suppliers: act('suppliers').map(x => ({ id: x.id, label: x.label || x.name, name: x.name, persons: [x.p1, x.p2, x.p3].filter(Boolean) })),
+    staff: act('staff').map(x => ({ id: x.id, dept: x.dept, name: x.name, tel: x.tel, fax: x.fax })),
+    dests: act('dests').map(x => Object.assign({}, x, { label: x.label || x.company })),
+  };
+}
+function mockAdmin() {
+  const o = JSON.parse(JSON.stringify(mockDb.admin));
+  Object.keys(o).forEach(k => o[k].sort((a, b) => a.order - b.order));
+  return Object.assign({ ok: true, settings: Object.assign({}, mockDb.settingsRaw) }, o);
+}
 async function mockApi(action, p) {
   await sleep(120);
+  if (action === 'adminMasters') return mockAdmin();
+  if (action === 'saveMaster') {
+    const list = mockDb.admin[p.kind], pre = { suppliers: 'S', staff: 'T', dests: 'D' }[p.kind];
+    if (!p.row.id) {
+      const max = Math.max(0, ...list.map(x => Number(x.id.slice(1)) || 0));
+      list.push(Object.assign({}, p.row, { id: pre + String(max + 1).padStart(3, '0'), active: true, order: Math.max(0, ...list.map(x => x.order)) + 1 }));
+    } else Object.assign(list.find(x => x.id === p.row.id), p.row);
+    return mockAdmin();
+  }
+  if (action === 'setActive') { mockDb.admin[p.kind].find(x => x.id === p.id).active = p.active; return mockAdmin(); }
+  if (action === 'reorder') { p.ids.forEach((id, i) => { mockDb.admin[p.kind].find(x => x.id === id).order = i + 1; }); return mockAdmin(); }
+  if (action === 'saveSettings') {
+    Object.assign(mockDb.settingsRaw, p.settings);
+    mockDb.settingsRaw.timeSlots = String(mockDb.settingsRaw.timeSlots).split(/[,、\n]/).map(x => x.trim()).filter(Boolean).join(',');
+    return mockAdmin();
+  }
+  if (action === 'changePasscode') {
+    if (p.current !== mockDb.passcode) throw new Error('現在のパスコードが違います');
+    mockDb.passcode = p.next; return { ok: true, token: 'mock2', exp: Date.now() + 30 * 864e5 };
+  }
   if (action === 'auth') return { ok: true, token: 'mock', exp: Date.now() + 30 * 864e5 };
-  if (action === 'masters') return Object.assign({ ok: true, productsVersion: mockDb.pv, productsInfo: mockDb.pinfo }, JSON.parse(JSON.stringify(mockDb.masters)));
+  if (action === 'masters') return Object.assign({ ok: true, productsVersion: mockDb.pv, productsInfo: mockDb.pinfo }, mockMasters());
   if (action === 'products') return { ok: true, version: mockDb.pv, items: mockDb.products };
   if (action === 'importProducts') {
     mockDb.products = p.items; mockDb.pv = 'v' + Date.now();
@@ -366,12 +483,12 @@ async function mockApi(action, p) {
     return { ok: true, count: p.items.length, info: mockDb.pinfo, version: mockDb.pv };
   }
   if (action === 'save') {
-    const errs = validate(p.order, mockDb.masters);
+    const errs = validate(p.order, mockMasters());
     if (errs.length) throw new Error(errs.join('\n'));
     const ymd = todayIso().replace(/-/g, '');
     const n = mockDb.orders.filter(o => o.id.startsWith(ymd)).length + 1;
     const id = `${ymd}-${String(n).padStart(3, '0')}`;
-    const snap = buildSnapshot(p.order, mockDb.masters, id);
+    const snap = buildSnapshot(p.order, mockMasters(), id);
     snap.savedAt = new Date().toLocaleString('sv-SE');
     mockDb.orders.push(snap);
     return { ok: true, id, snapshot: snap };
@@ -442,6 +559,150 @@ async function loadProducts(version) {
     else toast('商品マスタを読み込めませんでした。品名は手入力してください');
   }
 }
+/* ===================== マスタ管理 ===================== */
+const MDEF = {
+  suppliers: {
+    title: '仕入先', fields: [
+      ['label', '表示名（プルダウン用・空欄なら会社名）'], ['name', '会社名', true],
+      ['p1', '宛先担当者1'], ['p2', '宛先担当者2'], ['p3', '宛先担当者3']],
+    cols: [['id', 'ID'], ['label', '表示名'], ['name', '会社名'], [r => [r.p1, r.p2, r.p3].filter(Boolean).join('／'), '宛先担当者']],
+    hint: '宛先担当者は名字だけ入力してください（印刷時に「様」が付きます）。',
+  },
+  staff: {
+    title: '発注担当', fields: [['dept', '部署'], ['name', '氏名', true], ['tel', 'TEL'], ['fax', 'FAX']],
+    cols: [['id', 'ID'], ['dept', '部署'], ['name', '氏名'], ['tel', 'TEL'], ['fax', 'FAX']],
+    hint: '',
+  },
+  dests: {
+    title: '納品先', fields: [
+      ['label', '表示名（プルダウン用・空欄なら会社名）'], ['zip', '郵便番号'], ['address', '住所', false, true],
+      ['company', '会社名'], ['dept', '部署'], ['person', '担当者'], ['tel', 'TEL'], ['fax', 'FAX']],
+    cols: [['id', 'ID'], ['label', '表示名'], ['company', '会社名'], [r => [r.dept, r.person].filter(Boolean).join('　'), '部署・担当者'], ['address', '住所']],
+    hint: '表示名か会社名のどちらかは必須です。社外の担当者は「中嶌 様」のように「様」まで入力してください（入力どおり印刷されます）。空欄の項目は印刷されません。',
+  },
+};
+let A = null;            // マスタ管理用データ
+let mKind = 'suppliers';
+let mEditing = null;     // 編集中の行（新規はid空）
+
+async function loadAdmin() {
+  try { A = await call(() => apiGet('adminMasters')); } catch (e) { return; }
+  renderAdmin();
+}
+function renderAdmin() {
+  if (!A) return;
+  document.querySelectorAll('#mSeg button').forEach(b => b.classList.toggle('on', b.dataset.m === mKind));
+  const isList = !!MDEF[mKind];
+  $('mList').classList.toggle('hidden', !isList);
+  $('mProducts').classList.toggle('hidden', mKind !== 'products');
+  $('mSettings').classList.toggle('hidden', mKind !== 'settings');
+  if (mKind === 'settings') return fillSettings();
+  if (!isList) return;
+  const d = MDEF[mKind];
+  const all = A[mKind];
+  const rows = $('mShowOff').checked ? all : all.filter(r => r.active);
+  const off = all.filter(r => !r.active).length;
+  $('mNote').textContent = `有効 ${all.length - off}件` + (off ? `／無効 ${off}件` : '');
+  $('btnMAdd').textContent = `＋ ${d.title}を追加`;
+  const hr = h('tr');
+  d.cols.forEach(c => hr.appendChild(h('th', null, c[1])));
+  ['状態', '並び順', ''].forEach(t => hr.appendChild(h('th', null, t)));
+  $('mHead').innerHTML = ''; $('mHead').appendChild(hr);
+  const tb = $('mRows'); tb.innerHTML = '';
+  if (!rows.length) tb.innerHTML = `<tr><td colspan="${d.cols.length + 3}" class="muted">登録がありません</td></tr>`;
+  rows.forEach((r, i) => {
+    const tr = h('tr', r.active ? '' : 'off');
+    d.cols.forEach(c => tr.appendChild(h('td', null, typeof c[0] === 'function' ? c[0](r) : r[c[0]])));
+    const st = h('td'); st.appendChild(h('span', 'tag' + (r.active ? ' on' : ''), r.active ? '有効' : '無効')); tr.appendChild(st);
+    const od = h('td');
+    const up = h('button', 'iconbtn', '↑'); up.disabled = i === 0; up.title = '上へ'; up.onclick = () => moveRow(rows, i, -1);
+    const dn = h('button', 'iconbtn', '↓'); dn.disabled = i === rows.length - 1; dn.title = '下へ'; dn.onclick = () => moveRow(rows, i, 1);
+    od.append(up, ' ', dn); tr.appendChild(od);
+    const ops = h('td', 'ops');
+    const be = h('button', 'btn small', '編集'); be.onclick = () => openEdit(r);
+    const ba = h('button', 'btn small', r.active ? '無効にする' : '有効に戻す'); ba.onclick = () => toggleActive(r);
+    ops.append(be, ' ', ba); tr.appendChild(ops);
+    tb.appendChild(tr);
+  });
+}
+function openEdit(r) {
+  const d = MDEF[mKind];
+  mEditing = Object.assign({ id: '' }, r || {});
+  $('mEditTitle').textContent = `${d.title}を${r ? '編集' : '追加'}` + (r ? `（${r.id}）` : '');
+  const box = $('mEditFields'); box.innerHTML = '';
+  d.fields.forEach(([k, label, req, full]) => {
+    const l = h('label', 'f' + (full || label.length > 14 ? ' full' : ''));
+    const cap = h('span', null, label);
+    if (req) cap.appendChild(h('span', 'req', ' ＊'));
+    l.appendChild(cap);
+    const inp = document.createElement('input'); inp.dataset.k = k; inp.value = mEditing[k] || '';
+    l.appendChild(inp); box.appendChild(l);
+  });
+  $('mEditHint').textContent = d.hint;
+  $('mEdit').classList.remove('hidden');
+  setTimeout(() => { const f = box.querySelector('input'); if (f) f.focus(); }, 30);
+}
+function closeEdit() { $('mEdit').classList.add('hidden'); mEditing = null; }
+async function saveEdit() {
+  const d = MDEF[mKind];
+  const row = { id: mEditing.id };
+  $('mEditFields').querySelectorAll('input').forEach(e => { row[e.dataset.k] = e.value.trim(); });
+  const miss = d.fields.filter(f => f[2] && !row[f[0]]).map(f => f[1]);
+  if (mKind === 'dests' && !row.label && !row.company) miss.push('表示名か会社名');
+  if (miss.length) return alert(miss.join('・') + 'を入力してください');
+  try { A = await call(() => apiPost('saveMaster', { kind: mKind, row })); } catch (e) { return; }
+  closeEdit(); renderAdmin(); refreshMasters();
+  toast('保存しました');
+}
+async function toggleActive(r) {
+  const d = MDEF[mKind];
+  const name = r.label || r.name || r.company || r.id;
+  if (r.active && !confirm(`${d.title}「${name}」を無効にします。\nプルダウンに表示されなくなります（過去の履歴・再印刷には影響しません）。よろしいですか？`)) return;
+  try { A = await call(() => apiPost('setActive', { kind: mKind, id: r.id, active: !r.active })); } catch (e) { return; }
+  renderAdmin(); refreshMasters();
+}
+async function moveRow(rows, i, dir) {
+  const ids = rows.map(r => r.id);
+  [ids[i], ids[i + dir]] = [ids[i + dir], ids[i]];
+  // 非表示の無効行は後ろに回す
+  A[mKind].filter(r => !ids.includes(r.id)).forEach(r => ids.push(r.id));
+  try { A = await call(() => apiPost('reorder', { kind: mKind, ids })); } catch (e) { return; }
+  renderAdmin(); refreshMasters();
+}
+function fillSettings() {
+  const st = A.settings;
+  $('sZip').value = st.companyZip; $('sAddress').value = st.companyAddress; $('sName').value = st.companyName;
+  $('sG1').value = st.greeting1; $('sG2').value = st.greeting2; $('sG3').value = st.greeting3; $('sSlots').value = st.timeSlots;
+}
+async function saveSettings() {
+  const settings = {
+    companyZip: $('sZip').value, companyAddress: $('sAddress').value, companyName: $('sName').value,
+    greeting1: $('sG1').value, greeting2: $('sG2').value, greeting3: $('sG3').value, timeSlots: $('sSlots').value,
+  };
+  if (!settings.companyName.trim()) return alert('自社名を入力してください');
+  try { A = await call(() => apiPost('saveSettings', { settings })); } catch (e) { return; }
+  fillSettings(); refreshMasters();
+  toast('設定を保存しました');
+}
+async function changePasscode() {
+  const cur = $('pwCur').value, nw = $('pwNew').value, nw2 = $('pwNew2').value;
+  if (!cur || !nw) return alert('現在のパスコードと新しいパスコードを入力してください');
+  if (nw !== nw2) return alert('新しいパスコード（確認）が一致しません');
+  if (nw.trim().length < 4) return alert('新しいパスコードは4文字以上にしてください');
+  if (!confirm('パスコードを変更します。他のPCでは次に開いたときに新しいパスコードの入力が必要になります。よろしいですか？')) return;
+  let r; try { r = await call(() => apiPost('changePasscode', { current: cur, next: nw })); } catch (e) { return; }
+  store.set(TOKEN_KEY, { token: r.token, exp: r.exp });
+  $('pwCur').value = $('pwNew').value = $('pwNew2').value = '';
+  toast('パスコードを変更しました');
+}
+async function refreshMasters() {
+  try {
+    const r = await apiGet('masters');
+    M = { settings: r.settings, suppliers: r.suppliers, staff: r.staff, dests: r.dests };
+    renderMasters();
+  } catch (e) {}
+}
+
 /* ----- 商品マスタの取り込み（画面から） ----- */
 const XLSX_URL = 'https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js';
 let pmItems = null, pmFileName = '';
@@ -940,7 +1201,8 @@ function switchTab(name) {
   document.querySelectorAll('nav.tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === name));
   $('tab-input').classList.toggle('hidden', name !== 'input');
   $('tab-history').classList.toggle('hidden', name !== 'history');
-  $('tab-products').classList.toggle('hidden', name !== 'products');
+  $('tab-masters').classList.toggle('hidden', name !== 'masters');
+  if (name === 'masters') loadAdmin();
 }
 document.querySelectorAll('nav.tabs button').forEach(b => b.onclick = () => switchTab(b.dataset.tab));
 $('issueDate').addEventListener('input', updateHints);
@@ -951,6 +1213,14 @@ $('btnPreview').onclick = previewFromForm;
 $('btnPrint').onclick = saveAndPrint;
 $('btnSearch').onclick = searchHistory;
 $('pmFile').addEventListener('change', e => parseProductFile(e.target.files[0]));
+document.querySelectorAll('#mSeg button').forEach(b => b.onclick = () => { mKind = b.dataset.m; renderAdmin(); });
+$('mShowOff').addEventListener('change', renderAdmin);
+$('btnMAdd').onclick = () => openEdit(null);
+$('btnMCancel').onclick = closeEdit;
+$('btnMSave').onclick = saveEdit;
+$('mEditFields').addEventListener('keydown', e => { if (e.key === 'Enter') saveEdit(); });
+$('btnSaveSettings').onclick = saveSettings;
+$('btnPasscode').onclick = changePasscode;
 $('btnImport').onclick = importProducts;
 $('btnReload').onclick = () => loadMasters().then(() => toast('マスタを再読込しました')).catch(() => {});
 $('pvClose').onclick = closePreview;

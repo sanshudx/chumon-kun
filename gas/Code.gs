@@ -8,6 +8,12 @@
  * GET  ?action=order&token=...&id=...
  * GET  ?action=products&token=...        … 商品マスタ（品名自動入力用）
  * POST payload={"action":"importProducts","token":"...","fileName":"...","items":[[code,name],...]}
+ * GET  ?action=adminMasters&token=...    … マスタ管理用（無効を含む全件・設定）
+ * POST payload={"action":"saveMaster","kind":"suppliers|staff|dests","row":{...}}   … 追加（id空）／更新
+ * POST payload={"action":"setActive","kind":"...","id":"...","active":true|false}
+ * POST payload={"action":"reorder","kind":"...","ids":[...]}
+ * POST payload={"action":"saveSettings","settings":{...}}
+ * POST payload={"action":"changePasscode","current":"...","next":"..."}
  * POST payload={"action":"auth","passcode":"..."}
  * POST payload={"action":"save","token":"...","order":{...}}
  */
@@ -107,6 +113,7 @@ function doGet(e) {
       case 'history': return searchHistory_(p);
       case 'order': return getOrder_(p.id);
       case 'products': return getProducts_();
+      case 'adminMasters': return adminMasters_();
       default: throw err_('不明なactionです: ' + p.action);
     }
   });
@@ -122,6 +129,11 @@ function doPost(e) {
     switch (p.action) {
       case 'save': return saveOrder_(p.order || {});
       case 'importProducts': return importProductsApi_(p);
+      case 'saveMaster': return withLock_(function () { saveMaster_(p.kind, p.row || {}); return adminMasters_(); });
+      case 'setActive': return withLock_(function () { setActive_(p.kind, p.id, !!p.active); return adminMasters_(); });
+      case 'reorder': return withLock_(function () { reorder_(p.kind, p.ids || []); return adminMasters_(); });
+      case 'saveSettings': return withLock_(function () { saveSettings_(p.settings || {}); return adminMasters_(); });
+      case 'changePasscode': return withLock_(function () { return changePasscode_(p.current, p.next); });
       default: throw err_('不明なactionです: ' + p.action);
     }
   });
@@ -461,4 +473,166 @@ function importProductsApi_(p) {
   } finally {
     lock.releaseLock();
   }
+}
+
+/* ===================== マスタ管理（画面から編集） ===================== */
+
+const MASTER_DEF = {
+  suppliers: { prefix: 'S', fields: { id: '仕入先ID', label: '表示名', name: '会社名', p1: '宛先担当者1', p2: '宛先担当者2', p3: '宛先担当者3' },
+    required: function (r) { return r.name ? '' : '会社名を入力してください'; }, text: [] },
+  staff: { prefix: 'T', fields: { id: '担当ID', dept: '部署', name: '氏名', tel: 'TEL', fax: 'FAX' },
+    required: function (r) { return r.name ? '' : '氏名を入力してください'; }, text: ['TEL', 'FAX'] },
+  dests: { prefix: 'D', fields: { id: '納品先ID', label: '表示名', zip: '郵便番号', address: '住所', company: '会社名', dept: '部署', person: '担当者', tel: 'TEL', fax: 'FAX' },
+    required: function (r) { return (r.label || r.company) ? '' : '表示名か会社名を入力してください'; }, text: ['郵便番号', 'TEL', 'FAX'] },
+};
+const SETTING_KEYS = {
+  companyZip: '自社郵便番号', companyAddress: '自社住所', companyName: '自社名',
+  greeting1: '挨拶文1', greeting2: '挨拶文2', greeting3: '挨拶文3', timeSlots: '時間帯選択肢',
+};
+
+function withLock_(fn) {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try { return fn(); } finally { lock.releaseLock(); }
+}
+
+function def_(kind) {
+  const d = MASTER_DEF[kind];
+  if (!d) throw err_('不明なマスタです: ' + kind);
+  return d;
+}
+
+// シートを読み、見出し→列番号の対応と行データを返す
+function sheetTable_(kind) {
+  const sh = getSheet_(kind);
+  const v = sh.getDataRange().getValues();
+  const head = v[0].map(function (x) { return String(x).trim(); });
+  const idx = {};
+  head.forEach(function (h, i) { idx[h] = i; });
+  return { sh: sh, head: head, idx: idx, rows: v.slice(1) };
+}
+
+function isActive_(v) { return v === true || String(v).toUpperCase() === 'TRUE'; }
+
+function adminMasters_() {
+  const out = {};
+  Object.keys(MASTER_DEF).forEach(function (kind) {
+    const d = MASTER_DEF[kind], t = sheetTable_(kind);
+    out[kind] = t.rows.filter(function (r) { return r.join('') !== ''; }).map(function (r) {
+      const o = {};
+      Object.keys(d.fields).forEach(function (k) { const c = t.idx[d.fields[k]]; o[k] = c === undefined ? '' : str_(r[c]); });
+      o.active = isActive_(r[t.idx['有効']]);
+      o.order = Number(r[t.idx['並び順']]) || 9999;
+      return o;
+    }).sort(function (a, b) { return a.order - b.order; });
+  });
+  const st = settings_();
+  out.settings = {};
+  Object.keys(SETTING_KEYS).forEach(function (k) { out.settings[k] = str_(st[SETTING_KEYS[k]]); });
+  return out;
+}
+
+function saveMaster_(kind, row) {
+  const d = def_(kind), t = sheetTable_(kind);
+  const r = {};
+  Object.keys(d.fields).forEach(function (k) { r[k] = String(row[k] === undefined ? '' : row[k]).replace(/\s+$/g, '').trim(); });
+  const msg = d.required(r);
+  if (msg) throw err_(msg);
+  const idCol = t.idx[d.fields.id];
+  if (!r.id) {
+    // 新規：IDを採番し、末尾に追加
+    let max = 0, maxOrder = 0;
+    const re = new RegExp('^' + d.prefix + '(\\d+)$');
+    t.rows.forEach(function (x) {
+      const m = String(x[idCol]).trim().match(re);
+      if (m) max = Math.max(max, Number(m[1]));
+      maxOrder = Math.max(maxOrder, Number(x[t.idx['並び順']]) || 0);
+    });
+    r.id = d.prefix + ('00' + (max + 1)).slice(-3);
+    const vals = t.head.map(function (h) {
+      if (h === '有効') return true;
+      if (h === '並び順') return maxOrder + 1;
+      const k = keyOf_(d, h);
+      return k ? r[k] : '';
+    });
+    const rowNo = lastDataRow_(t) + 2;
+    if (rowNo > t.sh.getMaxRows()) t.sh.insertRowsAfter(t.sh.getMaxRows(), 10);
+    d.text.concat([d.fields.id]).forEach(function (h) { if (t.idx[h] !== undefined) t.sh.getRange(rowNo, t.idx[h] + 1).setNumberFormat('@'); });
+    t.sh.getRange(rowNo, 1, 1, vals.length).setValues([vals]);
+    t.sh.getRange(rowNo, t.idx['有効'] + 1).insertCheckboxes().setValue(true);
+    return r.id;
+  }
+  // 更新：ID以外の項目を書き換える（有効・並び順はそのまま）
+  const i = t.rows.findIndex(function (x) { return String(x[idCol]).trim() === r.id; });
+  if (i < 0) throw err_('対象が見つかりません: ' + r.id);
+  Object.keys(d.fields).forEach(function (k) {
+    if (k === 'id') return;
+    const c = t.idx[d.fields[k]];
+    if (c === undefined) return;
+    const cell = t.sh.getRange(i + 2, c + 1);
+    if (d.text.indexOf(d.fields[k]) >= 0) cell.setNumberFormat('@');
+    cell.setValue(r[k]);
+  });
+  return r.id;
+}
+
+function keyOf_(d, header) {
+  const ks = Object.keys(d.fields);
+  for (let i = 0; i < ks.length; i++) if (d.fields[ks[i]] === header) return ks[i];
+  return '';
+}
+
+function lastDataRow_(t) {
+  let n = t.rows.length;
+  while (n > 0 && t.rows[n - 1].join('') === '') n--;
+  return n;
+}
+
+function setActive_(kind, id, active) {
+  const d = def_(kind), t = sheetTable_(kind);
+  const i = t.rows.findIndex(function (x) { return String(x[t.idx[d.fields.id]]).trim() === String(id); });
+  if (i < 0) throw err_('対象が見つかりません: ' + id);
+  t.sh.getRange(i + 2, t.idx['有効'] + 1).setValue(active);
+}
+
+function reorder_(kind, ids) {
+  const d = def_(kind), t = sheetTable_(kind);
+  const pos = {};
+  ids.forEach(function (id, n) { pos[String(id)] = n + 1; });
+  const idCol = t.idx[d.fields.id], oCol = t.idx['並び順'];
+  let next = ids.length;
+  const vals = t.rows.map(function (x) {
+    const id = String(x[idCol]).trim();
+    if (!id) return [x[oCol]];
+    return [pos[id] || ++next];
+  });
+  if (vals.length) t.sh.getRange(2, oCol + 1, vals.length, 1).setValues(vals);
+}
+
+function saveSettings_(st) {
+  const sh = getSheet_('settings');
+  const v = sh.getDataRange().getValues();
+  Object.keys(SETTING_KEYS).forEach(function (k) {
+    if (st[k] === undefined) return;
+    const name = SETTING_KEYS[k];
+    let val = String(st[k]).trim();
+    if (k === 'timeSlots') val = val.split(/[,、\n]/).map(function (x) { return x.trim(); }).filter(Boolean).join(',');
+    const i = v.findIndex(function (r) { return String(r[0]).trim() === name; });
+    if (i >= 0) { sh.getRange(i + 1, 2).setNumberFormat('@').setValue(val); }
+    else { sh.appendRow([name, val]); v.push([name, val]); }
+  });
+}
+
+function changePasscode_(current, next) {
+  const pass = String(settings_()['パスコード'] || '');
+  if (String(current || '').trim() !== pass) { Utilities.sleep(800); throw err_('現在のパスコードが違います'); }
+  next = String(next || '').trim();
+  if (next.length < 4) throw err_('新しいパスコードは4文字以上にしてください');
+  const sh = getSheet_('settings');
+  const v = sh.getDataRange().getValues();
+  const i = v.findIndex(function (r) { return String(r[0]).trim() === 'パスコード'; });
+  if (i < 0) throw err_('設定シートにパスコードの行がありません');
+  sh.getRange(i + 1, 2).setNumberFormat('@').setValue(next);
+  SpreadsheetApp.flush();
+  return auth_(next);   // この画面用の新しいトークン（他のPCは再ログインが必要）
 }
