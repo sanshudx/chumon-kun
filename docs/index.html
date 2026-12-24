@@ -77,6 +77,7 @@ table.list tr.off td{color:#aeaeb2}
 .modal .grid{grid-template-columns:1fr 1fr}
 .modal .full{grid-column:1/-1}
 .req{color:var(--red);margin-left:2px}
+#supplierInput{margin-top:2px}
 .mode-pick{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:20px}
 .mode-pick button{display:flex;align-items:center;gap:12px;padding:16px 20px;border:2px solid var(--line);border-radius:14px;background:#fff;cursor:pointer;font-size:16px;font-weight:600;color:var(--text);text-align:left}
 .mode-pick button:hover{border-color:#a1a1a6}
@@ -189,9 +190,9 @@ table.po td.c-date,table.po td.c-qty{text-align:center}
           <span class="hint" id="issueWareki"></span>
         </label>
         <label class="f"><span>仕入先<span class="req">＊</span></span>
-          <input id="supplierInput" list="supplierList" placeholder="会社名・表示名・仕入先コードで検索" autocomplete="off">
+          <select id="supplier"></select>
+          <input id="supplierInput" list="supplierList" placeholder="または検索（会社名・表示名・仕入先コード）" autocomplete="off">
           <datalist id="supplierList"></datalist>
-          <select id="supplier" class="hidden"></select>
           <span class="hint" id="supplierPersons"></span>
         </label>
         <label class="f"><span>発注担当<span class="req">＊</span></span>
@@ -863,7 +864,7 @@ function opt(sel, list, labelFn, empty) {
   if ([...sel.options].some(o => o.value === cur)) sel.value = cur;
 }
 function renderMasters() {
-  opt($('supplier'), M.suppliers, s => s.label, '選択してください');
+  opt($('supplier'), M.suppliers, s => supplierText(s), '選択してください');
   renderSupplierList();
   opt($('hSupplier'), M.suppliers, s => s.label, 'すべて');
   renderStaffChecks();
@@ -1070,7 +1071,7 @@ function markErrors(f) {
   const mark = (scope, k) => { const e = scope.querySelector(`[data-k="${k}"]`); if (e) e.classList.add('err'); };
   const empty = v => !String(v || '').trim();
   if (!f.issueDate) $('issueDate').classList.add('err');
-  if (!f.supplierId) $('supplierInput').classList.add('err');
+  if (!f.supplierId) { $('supplierInput').classList.add('err'); $('supplier').classList.add('err'); }
   if (!f.staffId) $('staff').classList.add('err');
   if (f.mode === 'order') {
     [...$('lines').children].forEach((tr, i) => {
@@ -1137,7 +1138,7 @@ function buildSnapshot(f, m, id) {
   return snap;
 }
 
-/* ----- 仕入先の検索入力（入力欄＋候補リスト。実体は非表示の select#supplier） ----- */
+/* ----- 仕入先：プルダウン（select#supplier）と検索入力を相互に同期 ----- */
 let supplierByText = {};
 function supplierText(s) { return s.label + (s.code ? `（${s.code}）` : ''); }
 function renderSupplierList() {
@@ -1561,7 +1562,7 @@ function switchTab(name) {
 }
 document.querySelectorAll('nav.tabs button').forEach(b => b.onclick = () => switchTab(b.dataset.tab));
 $('issueDate').addEventListener('input', updateHints);
-$('supplier').addEventListener('change', () => { syncSupplierInput(); updateHints(); });
+$('supplier').addEventListener('change', () => { syncSupplierInput(); $('supplierInput').classList.remove('err'); $('supplier').classList.remove('err'); updateHints(); });
 $('supplierInput').addEventListener('input', () => onSupplierInput(false));
 $('supplierInput').addEventListener('change', () => onSupplierInput(true));
 $('supplierInput').addEventListener('focus', e => e.target.select());
