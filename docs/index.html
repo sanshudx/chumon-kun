@@ -93,6 +93,9 @@ input:disabled,select:disabled,textarea:disabled{background:#ececf0;color:#aeaeb
 .sublbl{font-size:12px;font-weight:600;padding-top:26px}
 .sub .x{border:0;background:none;color:var(--sub);cursor:pointer;font-size:16px;padding-top:24px}
 .addDeliv{margin:8px 0 0 100px}
+.pblock{position:relative}
+.pdel{position:absolute;top:10px;right:14px;border:0;background:none;color:var(--sub);font-size:12px;cursor:pointer;text-decoration:underline}
+.prow{padding-top:14px}
 .page .scode{position:absolute;right:15mm;bottom:8mm;font-size:10pt}
 table.po tr.po-sub td{border-top-style:dashed}
 table.po td.c-item .cv.subitem{padding-left:2mm}
@@ -211,6 +214,7 @@ table.po td.c-date,table.po td.c-qty{text-align:center}
       <div id="makeBox" class="hidden">
         <h2>仕掛依頼商品</h2>
         <div id="products"></div>
+        <button type="button" class="btn small" id="btnAddProduct">＋ 商品を追加</button>
       </div>
       <datalist id="slotList"></datalist>
     </div>
@@ -930,29 +934,48 @@ function buildLineRows() {
     tb.appendChild(tr);
   }
 }
-// 仕掛依頼：商品ごとに在庫分・納品分（最大3）
+// 仕掛依頼：商品ごとに在庫分・納品分（最大3）。最初は1商品で「＋ 商品を追加」で増やす（最大5）
 function buildProducts() {
-  const box = $('products'); box.innerHTML = '';
-  for (let i = 0; i < MAX_LINES; i++) {
-    const b = h('div', 'pblock');
-    const pr = h('div', 'prow');
-    pr.appendChild(h('div', 'no', i + 1));
-    pr.appendChild(field('商品コード', mkInput('input', 'code')));
-    const fi = field('品名', mkInput('textarea', 'item'), true); fi.appendChild(h('div', 'ihint')); pr.appendChild(fi);
-    pr.appendChild(field('製造数', mkInput('textarea', 'qty', '例：2ロット（40,000枚）'), true));
-    pr.appendChild(field('備考', mkInput('textarea', 'remark')));
-    b.appendChild(pr);
-    const st = h('div', 'sub'); st.dataset.sub = 'stock'; st.dataset.scope = '1';
-    st.append(h('div'), h('div', 'sublbl', '在庫分'), field('数量', mkInput('input', 'qty'), true), field('仕掛希望日', dateBox()));
-    b.appendChild(st);
-    b.appendChild(h('div', 'delivs'));
-    const addBtn = h('button', 'link-btn addDeliv', '＋ 納品分を追加'); addBtn.type = 'button';
-    addBtn.onclick = () => { addDeliv(b); };
-    b.appendChild(addBtn);
-    addDeliv(b);
-    attachLookup(b);
-    box.appendChild(b);
-  }
+  $('products').innerHTML = '';
+  addProduct();
+}
+function addProduct() {
+  const box = $('products');
+  if (box.children.length >= MAX_LINES) return null;
+  const b = h('div', 'pblock');
+  const pr = h('div', 'prow');
+  pr.appendChild(h('div', 'no', ''));
+  pr.appendChild(field('商品コード', mkInput('input', 'code')));
+  const fi = field('品名', mkInput('textarea', 'item'), true); fi.appendChild(h('div', 'ihint')); pr.appendChild(fi);
+  pr.appendChild(field('製造数', mkInput('textarea', 'qty', '例：2ロット（40,000枚）'), true));
+  pr.appendChild(field('備考', mkInput('textarea', 'remark')));
+  b.appendChild(pr);
+  const del = h('button', 'pdel', 'この商品を削除'); del.type = 'button';
+  del.onclick = () => {
+    if (productFilled(productVals(b)) && !confirm('この商品の入力内容を削除します。よろしいですか？')) return;
+    b.remove(); renumberProducts();
+  };
+  b.appendChild(del);
+  const st = h('div', 'sub'); st.dataset.sub = 'stock'; st.dataset.scope = '1';
+  st.append(h('div'), h('div', 'sublbl', '在庫分'), field('数量', mkInput('input', 'qty'), true), field('仕掛希望日', dateBox()));
+  b.appendChild(st);
+  b.appendChild(h('div', 'delivs'));
+  const addBtn = h('button', 'link-btn addDeliv', '＋ 納品分を追加'); addBtn.type = 'button';
+  addBtn.onclick = () => { addDeliv(b); };
+  b.appendChild(addBtn);
+  addDeliv(b);
+  attachLookup(b);
+  box.appendChild(b);
+  renumberProducts();
+  return b;
+}
+function renumberProducts() {
+  const bs = [...document.querySelectorAll('.pblock')];
+  bs.forEach((b, i) => {
+    b.querySelector('.prow .no').textContent = i + 1;
+    b.querySelector('.pdel').classList.toggle('hidden', bs.length <= 1);
+  });
+  $('btnAddProduct').classList.toggle('hidden', bs.length >= MAX_LINES);
 }
 function addDeliv(b) {
   const dl = b.querySelector('.delivs');
@@ -1159,9 +1182,9 @@ function fillForm(snap) {
   const destOk = id => M.dests.some(d => d.id === id);
   if (snap.products) {
     setMode('make', false);
-    const bs = [...document.querySelectorAll('.pblock')];
     snap.products.forEach((p, i) => {
-      const b = bs[i]; if (!b) return;
+      const b = i === 0 ? document.querySelector('.pblock') : addProduct();
+      if (!b) return;
       setVals(b.querySelector('.prow'), { code: p.code, item: p.item, qty: p.qty, remark: p.remark });
       if (p.stock) setVals(b.querySelector('[data-sub="stock"]'), p.stock);
       p.deliveries.forEach((d, k) => {
@@ -1501,6 +1524,7 @@ $('btnClear').onclick = () => { if (confirm('入力内容をクリアします�
 $('btnPreview').onclick = previewFromForm;
 $('btnPrint').onclick = saveAndPrint;
 $('btnSearch').onclick = searchHistory;
+$('btnAddProduct').onclick = () => { const b = addProduct(); if (b) b.querySelector('[data-k="code"]').focus(); };
 document.querySelectorAll('#modeSeg button').forEach(b => b.onclick = () => setMode(b.dataset.mode));
 $('hStaffAll').onclick = () => setAllStaff(true);
 $('hStaffNone').onclick = () => setAllStaff(false);
