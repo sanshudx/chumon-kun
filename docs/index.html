@@ -189,7 +189,9 @@ table.po td.c-date,table.po td.c-qty{text-align:center}
           <span class="hint" id="issueWareki"></span>
         </label>
         <label class="f"><span>仕入先<span class="req">＊</span></span>
-          <select id="supplier"></select>
+          <input id="supplierInput" list="supplierList" placeholder="会社名・表示名・仕入先コードで検索" autocomplete="off">
+          <datalist id="supplierList"></datalist>
+          <select id="supplier" class="hidden"></select>
           <span class="hint" id="supplierPersons"></span>
         </label>
         <label class="f"><span>発注担当<span class="req">＊</span></span>
@@ -862,6 +864,7 @@ function opt(sel, list, labelFn, empty) {
 }
 function renderMasters() {
   opt($('supplier'), M.suppliers, s => s.label, '選択してください');
+  renderSupplierList();
   opt($('hSupplier'), M.suppliers, s => s.label, 'すべて');
   renderStaffChecks();
   opt($('staff'), M.staff, s => [s.dept, s.name].filter(Boolean).join('　'), '選択してください');
@@ -1067,7 +1070,7 @@ function markErrors(f) {
   const mark = (scope, k) => { const e = scope.querySelector(`[data-k="${k}"]`); if (e) e.classList.add('err'); };
   const empty = v => !String(v || '').trim();
   if (!f.issueDate) $('issueDate').classList.add('err');
-  if (!f.supplierId) $('supplier').classList.add('err');
+  if (!f.supplierId) $('supplierInput').classList.add('err');
   if (!f.staffId) $('staff').classList.add('err');
   if (f.mode === 'order') {
     [...$('lines').children].forEach((tr, i) => {
@@ -1134,6 +1137,44 @@ function buildSnapshot(f, m, id) {
   return snap;
 }
 
+/* ----- 仕入先の検索入力（入力欄＋候補リスト。実体は非表示の select#supplier） ----- */
+let supplierByText = {};
+function supplierText(s) { return s.label + (s.code ? `（${s.code}）` : ''); }
+function renderSupplierList() {
+  const dl = $('supplierList'); dl.innerHTML = '';
+  supplierByText = {};
+  M.suppliers.forEach(s => {
+    let t = supplierText(s);
+    if (supplierByText[t]) t += ` [${s.id}]`;
+    supplierByText[t] = s.id;
+    const o = document.createElement('option');
+    o.value = t;
+    if (s.name && s.name !== s.label) o.label = s.name;   // 会社名でも候補に出る
+    dl.appendChild(o);
+  });
+  syncSupplierInput();
+}
+function syncSupplierInput() {
+  const id = $('supplier').value;
+  const t = Object.keys(supplierByText).find(k => supplierByText[k] === id);
+  $('supplierInput').value = t || '';
+}
+function onSupplierInput(final) {
+  const v = $('supplierInput').value.trim();
+  let id = supplierByText[v] || '';
+  if (!id && v) {
+    // 候補を選ばずに打ち込んだ場合：コード完全一致、または一意に絞れたらそれを採用
+    const n = v.normalize('NFKC');
+    const hits = M.suppliers.filter(s => s.code === n || [s.label, s.name, s.code].some(x => (x || '').includes(v)));
+    const exact = M.suppliers.filter(s => s.code === n);
+    if (exact.length === 1) id = exact[0].id;
+    else if (final && hits.length === 1) id = hits[0].id;
+  }
+  $('supplier').value = id;
+  if (final) { if (id) syncSupplierInput(); $('supplierInput').classList.toggle('err', !!v && !id); }
+  updateHints();
+}
+
 function updateHints() {
   $('issueWareki').textContent = warekiFull($('issueDate').value);
   const sup = M && M.suppliers.find(s => s.id === $('supplier').value);
@@ -1160,6 +1201,7 @@ function setMode(m, ask = true) {
 function clearForm() {
   $('issueDate').value = todayIso();
   $('supplier').value = ''; $('staff').value = ''; $('note').value = '';
+  syncSupplierInput();
   buildLineRows(); buildProducts();
   document.querySelectorAll('.err').forEach(e => e.classList.remove('err'));
   setCopyFrom(''); lastSaved = null; $('savedInfo').textContent = '';
@@ -1177,6 +1219,7 @@ function fillForm(snap) {
   const warn = [];
   $('issueDate').value = todayIso();
   if (M.suppliers.some(s => s.id === snap.supplier.id)) $('supplier').value = snap.supplier.id; else warn.push(`仕入先「${snap.supplier.name}」は現在無効です`);
+  syncSupplierInput();
   if (M.staff.some(s => s.id === snap.staff.id)) $('staff').value = snap.staff.id; else warn.push(`発注担当「${snap.staff.name}」は現在無効です`);
   $('note').value = snap.note || '';
   const destOk = id => M.dests.some(d => d.id === id);
@@ -1518,7 +1561,10 @@ function switchTab(name) {
 }
 document.querySelectorAll('nav.tabs button').forEach(b => b.onclick = () => switchTab(b.dataset.tab));
 $('issueDate').addEventListener('input', updateHints);
-$('supplier').addEventListener('change', updateHints);
+$('supplier').addEventListener('change', () => { syncSupplierInput(); updateHints(); });
+$('supplierInput').addEventListener('input', () => onSupplierInput(false));
+$('supplierInput').addEventListener('change', () => onSupplierInput(true));
+$('supplierInput').addEventListener('focus', e => e.target.select());
 $('staff').addEventListener('change', updateHints);
 $('btnClear').onclick = () => { if (confirm('入力内容をクリアしますか？')) clearForm(); };
 $('btnPreview').onclick = previewFromForm;
