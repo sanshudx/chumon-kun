@@ -81,7 +81,7 @@ chumon-kun/
 
 ### 初回設定（共用アカウントで1回だけ）
 1. https://script.google.com/home/usersettings で「Google Apps Script API」をオンにする。
-2. PCにNode.js（LTS）をインストールし、コマンドプロンプトで `npm install -g @google/clasp@2.4.2` を実行する。
+2. PCにNode.js（LTS）をインストールし、コマンドプロンプトで `npm install -g @google/clasp` を実行する。
 3. `clasp login` を実行し、開いたブラウザで共用アカウントでログインして許可する。
 4. `C:\Users\（ユーザー名）\.clasprc.json` をメモ帳で開き、中身をすべてコピーする。
 5. GitHubのリポジトリ → Settings → Secrets and variables → Actions → New repository secret
