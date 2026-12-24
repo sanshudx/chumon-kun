@@ -37,7 +37,7 @@ const COLS = {
   staff: ['担当ID', '部署', '氏名', 'TEL', 'FAX', '有効', '並び順'],
   dests: ['納品先ID', '表示名', '郵便番号', '住所', '会社名', '部署', '担当者', 'TEL', 'FAX', '有効', '並び順'],
   headers: ['内部ID', '発行日', '仕入先ID', '仕入先名', '宛先担当者', '発注担当ID', '発注担当', '特記事項', 'コピー元ID', '保存日時', '印刷スナップショット'],
-  lines: ['内部ID', '行No', '商品コード', '品名', '数量', '備考', '納品希望日', '時間帯', '納品先ID', '納品先記号'],
+  lines: ['内部ID', '行No', '商品コード', '品名', '数量', '備考', '納品希望日', '時間帯', '納品先ID', '納品先記号', '区分', '大至急'],
   products: ['商品コード', '商品名'],
 };
 
@@ -271,8 +271,14 @@ function saveOrder_(o) {
   const letters = {};
   const dests = [];
   lines.forEach(function (l, i) {
-    if (!str_(l.item) || !str_(l.qty) || !l.destId) throw err_((i + 1) + '行目：品名・数量・納品先は必須です');
-    if (l.date && !/^\d{4}-\d{2}-\d{2}$/.test(l.date)) throw err_((i + 1) + '行目：納品希望日が不正です');
+    l.type = l.type === 'stock' ? 'stock' : 'delivery';
+    l.urgent = !!l.urgent;
+    if (l.type === 'stock') { l.destId = ''; l.slot = ''; }
+    if (l.urgent) { l.date = ''; l.slot = ''; }
+    if (!str_(l.item) || !str_(l.qty)) throw err_((i + 1) + '行目：品名・数量は必須です');
+    if (l.date && !/^\d{4}-\d{2}-\d{2}$/.test(l.date)) throw err_((i + 1) + '行目：希望日が不正です');
+    if (l.type === 'stock') return;
+    if (!l.destId) throw err_((i + 1) + '行目：納品希望の行は納品先が必須です');
     const d = find_(m.dests, l.destId);
     if (!d) throw err_((i + 1) + '行目：納品先が見つかりません');
     if (!letters[d.id]) {
@@ -299,7 +305,8 @@ function saveOrder_(o) {
       lines: lines.map(function (l, i) {
         return {
           no: i + 1, code: str_(l.code), item: str_(l.item), qty: str_(l.qty), remark: str_(l.remark),
-          date: str_(l.date), slot: str_(l.slot), destId: l.destId, letter: letters[l.destId],
+          date: str_(l.date), slot: str_(l.slot), destId: l.destId, letter: l.destId ? letters[l.destId] : '',
+          type: l.type, urgent: l.urgent,
         };
       }),
       dests: dests,
@@ -311,9 +318,11 @@ function saveOrder_(o) {
       stf.id, [stf.dept, stf.name].filter(Boolean).join(' '), snap.note, snap.copyFrom, snap.savedAt, JSON.stringify(snap),
     ]);
     const lr = snap.lines.map(function (l) {
-      return [id, l.no, l.code, l.item, l.qty, l.remark, l.date, l.slot, l.destId, l.letter];
+      return [id, l.no, l.code, l.item, l.qty, l.remark, l.date, l.slot, l.destId, l.letter,
+        l.type === 'stock' ? '在庫希望' : '納品希望', l.urgent ? '大至急' : ''];
     });
     const shL = getSheet_('lines');
+    ensureHeader_(shL, COLS.lines);
     shL.getRange(shL.getLastRow() + 1, 1, lr.length, lr[0].length).setValues(lr);
     SpreadsheetApp.flush();
     return { id: id, snapshot: snap };
@@ -323,7 +332,13 @@ function saveOrder_(o) {
 }
 
 function lineFilled_(l) {
-  return ['code', 'item', 'qty', 'remark', 'date', 'slot', 'destId'].some(function (k) { return str_(l[k]) !== ''; });
+  return !!l.urgent || ['code', 'item', 'qty', 'remark', 'date', 'slot', 'destId'].some(function (k) { return str_(l[k]) !== ''; });
+}
+
+// 見出しが足りない列（後から追加した列）を補う
+function ensureHeader_(sh, cols) {
+  const cur = sh.getRange(1, 1, 1, cols.length).getValues()[0];
+  cols.forEach(function (c, i) { if (String(cur[i]).trim() === '') sh.getRange(1, i + 1).setValue(c).setFontWeight('bold').setBackground('#f0efec'); });
 }
 
 function nextId_(ymd) {

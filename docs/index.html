@@ -77,6 +77,12 @@ table.list tr.off td{color:#aeaeb2}
 .modal .grid{grid-template-columns:1fr 1fr}
 .modal .full{grid-column:1/-1}
 .req{color:var(--red)}
+.dcap{font-size:11px;color:var(--sub);margin-bottom:3px}
+.urg{display:flex;align-items:center;gap:4px;font-size:12px;margin-top:4px;cursor:pointer;white-space:nowrap}
+.urg input{width:auto}
+.stocklbl{display:none;font-size:12px;color:var(--sub);padding-top:9px}
+tr.stock .stocklbl{display:block}
+tr.stock [data-k="slot"],tr.stock [data-k="destId"]{display:none}
 .chk{display:flex;flex-wrap:wrap;gap:6px 18px}
 .chk label{display:flex;align-items:center;gap:6px;font-size:13px;cursor:pointer}
 .chk input{width:auto}
@@ -96,7 +102,7 @@ table.list tr.off td{color:#aeaeb2}
 .page .pno{position:absolute;left:0;right:0;bottom:8mm;text-align:center;font-size:10pt}
 #measure{position:absolute;left:-10000px;top:0;width:180mm;visibility:hidden;font-family:var(--print-font);color:#000;font-size:12pt;line-height:1.3}
 .blk{display:flow-root}
-.po-title{text-align:center;font-size:20pt;font-weight:700;letter-spacing:.6em;padding-left:.6em}
+.po-title{text-align:center;font-size:20pt;font-weight:700;letter-spacing:.3em;padding-left:.3em}
 .po-date{text-align:right;font-size:14pt;padding-top:3mm}
 .po-parties{display:flex;justify-content:space-between;align-items:flex-start;padding-top:3mm}
 .po-to{width:92mm}
@@ -172,10 +178,10 @@ table.po td.c-date,table.po td.c-qty{text-align:center}
       </div>
     </div>
     <div class="card">
-      <h2>注文明細 <span class="muted">（入力した行だけ印刷。品名・数量・納品先は必須）</span></h2>
+      <h2>注文明細 <span class="muted">（入力した行だけ印刷。品名・数量は必須。納品希望の行は納品先も必須）</span></h2>
       <table class="form">
-        <colgroup><col style="width:22px"><col style="width:12%"><col style="width:22%"><col style="width:15%"><col style="width:15%"><col style="width:13%"><col style="width:10%"><col style="width:13%"></colgroup>
-        <thead><tr><th></th><th>商品コード</th><th>品名</th><th>数量</th><th>備考</th><th>納品希望日</th><th>時間帯</th><th>納品先</th></tr></thead>
+        <colgroup><col style="width:22px"><col style="width:105px"><col style="width:9%"><col style="width:19%"><col style="width:13%"><col style="width:13%"><col style="width:13%"><col style="width:9%"><col style="width:13%"></colgroup>
+        <thead><tr><th></th><th>区分</th><th>商品コード</th><th>品名</th><th>数量</th><th>備考</th><th>希望日</th><th>時間帯</th><th>納品先</th></tr></thead>
         <tbody id="lines"></tbody>
       </table>
       <datalist id="slotList"></datalist>
@@ -837,18 +843,30 @@ function buildLineRows() {
     tr.dataset.i = i;
     tr.appendChild(h('td', 'no', i + 1));
     const cells = [
-      ['input', 'code'], ['textarea', 'item'], ['textarea', 'qty'], ['textarea', 'remark'],
+      ['select', 'type'], ['input', 'code'], ['textarea', 'item'], ['textarea', 'qty'], ['textarea', 'remark'],
       ['input', 'date'], ['input', 'slot'], ['select', 'destId'],
     ];
     cells.forEach(([tag, key]) => {
       const td = h('td');
+      if (key === 'date') td.appendChild(h('div', 'dcap', '納品希望日'));
       const e = document.createElement(tag);
       e.dataset.k = key;
+      if (key === 'type') {
+        e.append(new Option('納品希望', 'delivery'), new Option('在庫希望', 'stock'));
+        e.addEventListener('change', () => applyRowState(tr));
+      }
       if (tag === 'textarea') e.rows = 2;
       if (key === 'date') e.type = 'date';
       if (key === 'slot') { e.setAttribute('list', 'slotList'); e.placeholder = '選択／入力'; }
       if (key === 'destId') e.className = 'dest';
       td.appendChild(e);
+      if (key === 'date') {
+        const l = h('label', 'urg');
+        const c = document.createElement('input'); c.type = 'checkbox'; c.dataset.k = 'urgent';
+        c.addEventListener('change', () => applyRowState(tr));
+        l.append(c, '大至急'); td.appendChild(l);
+      }
+      if (key === 'slot' || key === 'destId') td.appendChild(h('div', 'stocklbl', key === 'destId' ? '在庫（納品先なし）' : '—'));
       if (key === 'item') td.appendChild(h('div', 'ihint'));
       if (key === 'code') {
         e.addEventListener('change', () => lookupRow(tr));
@@ -858,7 +876,17 @@ function buildLineRows() {
       tr.appendChild(td);
     });
     tb.appendChild(tr);
+    applyRowState(tr);
   }
+}
+// 区分・大至急に応じて入力欄を出し分け
+function applyRowState(tr) {
+  const stock = tr.querySelector('[data-k="type"]').value === 'stock';
+  const urgent = tr.querySelector('[data-k="urgent"]').checked;
+  tr.classList.toggle('stock', stock);
+  tr.querySelector('.dcap').textContent = stock ? '仕上り希望日' : '納品希望日';
+  tr.querySelector('[data-k="date"]').disabled = urgent;
+  tr.querySelector('[data-k="slot"]').disabled = urgent;
 }
 function collect() {
   return {
@@ -869,13 +897,15 @@ function collect() {
     copyFrom,
     lines: [...$('lines').children].map(tr => {
       const o = {};
-      tr.querySelectorAll('[data-k]').forEach(e => { o[e.dataset.k] = e.value.replace(/\s+$/, ''); });
+      tr.querySelectorAll('[data-k]').forEach(e => { o[e.dataset.k] = e.type === 'checkbox' ? e.checked : e.value.replace(/\s+$/, ''); });
+      if (o.type === 'stock') { o.destId = ''; o.slot = ''; }
+      if (o.urgent) { o.date = ''; o.slot = ''; }
       return o;
     }),
   };
 }
 function formHash(f) { const c = Object.assign({}, f); delete c.copyFrom; return JSON.stringify(c); }
-const lineFilled = l => ['code', 'item', 'qty', 'remark', 'date', 'slot', 'destId'].some(k => (l[k] || '').trim() !== '');
+const lineFilled = l => !!l.urgent || ['code', 'item', 'qty', 'remark', 'date', 'slot', 'destId'].some(k => String(l[k] || '').trim() !== '');
 
 function validate(f, m) {
   const errs = [];
@@ -889,7 +919,7 @@ function validate(f, m) {
     const miss = [];
     if (!(l.item || '').trim()) miss.push('品名');
     if (!(l.qty || '').trim()) miss.push('数量');
-    if (!l.destId) miss.push('納品先');
+    if (l.type !== 'stock' && !l.destId) miss.push('納品先');
     if (miss.length) errs.push(`${i + 1}行目：${miss.join('・')}を入力してください`);
   });
   return errs;
@@ -902,7 +932,10 @@ function markErrors(f) {
   [...$('lines').children].forEach((tr, i) => {
     const l = f.lines[i];
     if (!lineFilled(l)) return;
-    ['item', 'qty', 'destId'].forEach(k => { if (!(l[k] || '').trim()) tr.querySelector(`[data-k="${k}"]`).classList.add('err'); });
+    ['item', 'qty', 'destId'].forEach(k => {
+      if (k === 'destId' && l.type === 'stock') return;
+      if (!(l[k] || '').trim()) tr.querySelector(`[data-k="${k}"]`).classList.add('err');
+    });
   });
 }
 
@@ -911,13 +944,15 @@ function buildSnapshot(f, m, id) {
   const stf = m.staff.find(s => s.id === f.staffId);
   const letters = {}; const dests = [];
   const lines = f.lines.filter(lineFilled).map((l, i) => {
-    if (!letters[l.destId]) {
+    const stock = l.type === 'stock';
+    if (!stock && !letters[l.destId]) {
       const d = m.dests.find(x => x.id === l.destId);
       letters[l.destId] = String.fromCharCode(65 + dests.length);
       dests.push(Object.assign({ letter: letters[l.destId] }, d));
     }
     return { no: i + 1, code: l.code || '', item: l.item || '', qty: l.qty || '', remark: l.remark || '',
-      date: l.date || '', slot: l.slot || '', destId: l.destId, letter: letters[l.destId] };
+      date: l.urgent ? '' : (l.date || ''), slot: (l.urgent || stock) ? '' : (l.slot || ''),
+      destId: stock ? '' : l.destId, letter: stock ? '' : letters[l.destId], type: stock ? 'stock' : 'delivery', urgent: !!l.urgent };
   });
   return {
     id, issueDate: f.issueDate,
@@ -939,8 +974,12 @@ function setCopyFrom(id) { copyFrom = id || ''; }
 function clearForm() {
   $('issueDate').value = todayIso();
   $('supplier').value = ''; $('staff').value = ''; $('note').value = '';
-  $('lines').querySelectorAll('[data-k]').forEach(e => { e.value = ''; });
-  [...$('lines').children].forEach(tr => { tr.dataset.auto = ''; tr.querySelector('.ihint').innerHTML = ''; });
+  $('lines').querySelectorAll('[data-k]').forEach(e => {
+    if (e.type === 'checkbox') e.checked = false;
+    else if (e.dataset.k === 'type') e.value = 'delivery';
+    else e.value = '';
+  });
+  [...$('lines').children].forEach(tr => { tr.dataset.auto = ''; tr.querySelector('.ihint').innerHTML = ''; applyRowState(tr); });
   document.querySelectorAll('.err').forEach(e => e.classList.remove('err'));
   setCopyFrom(''); lastSaved = null; $('savedInfo').textContent = '';
   updateHints();
@@ -956,6 +995,10 @@ function fillForm(snap) {
   snap.lines.forEach((l, i) => {
     const tr = trs[i]; if (!tr) return;
     ['code', 'item', 'qty', 'remark', 'date', 'slot'].forEach(k => { tr.querySelector(`[data-k="${k}"]`).value = l[k] || ''; });
+    tr.querySelector('[data-k="type"]').value = l.type === 'stock' ? 'stock' : 'delivery';
+    tr.querySelector('[data-k="urgent"]').checked = !!l.urgent;
+    applyRowState(tr);
+    if (l.type === 'stock') return;
     if (M.dests.some(d => d.id === l.destId)) tr.querySelector('[data-k="destId"]').value = l.destId;
     else warn.push(`${i + 1}行目の納品先は現在無効です`);
   });
@@ -970,7 +1013,7 @@ function zipText(z) { z = (z || '').replace(/^〒\s*/, ''); return z ? '〒' + z
 
 function firstHeader(s) {
   const b = h('div', 'blk');
-  b.appendChild(h('div', 'po-title', '注文書'));
+  b.appendChild(h('div', 'po-title', '注文書・仕掛依頼書'));
   b.appendChild(h('div', 'po-date', warekiFull(s.issueDate)));
   const parties = h('div', 'po-parties');
   const to = h('div', 'po-to');
@@ -992,11 +1035,11 @@ function firstHeader(s) {
 function contHeader(s) {
   const b = h('div', 'blk');
   const c = h('div', 'po-cont');
-  c.append(h('span', 't', '注文書（続き）'), h('span', 's', `${s.supplier.name}　／　${warekiFull(s.issueDate)}`));
+  c.append(h('span', 't', '注文書・仕掛依頼書（続き）'), h('span', 's', `${s.supplier.name}　／　${warekiFull(s.issueDate)}`));
   b.appendChild(c);
   return b;
 }
-const COLS = [['商品コード', 24, 'c-code'], ['品名', 48, 'c-item'], ['数量', 30, 'c-qty'], ['備考', 30, 'c-remark'], ['納品希望日', 34, 'c-date'], ['納品先', 14, 'c-dest']];
+const COLS = [['商品コード', 24, 'c-code'], ['品名', 48, 'c-item'], ['数量', 30, 'c-qty'], ['備考', 30, 'c-remark'], ['希望日', 34, 'c-date'], ['納品先', 14, 'c-dest']];
 function newTable() {
   const t = h('table', 'po');
   const cg = h('colgroup');
@@ -1008,18 +1051,27 @@ function newTable() {
   return t;
 }
 function dateCell(l) {
-  const w = wareki(l.date);
-  const parts = w ? [`${w.era}${w.year}年`, `${w.m}月${w.d}日（${w.w}）`] : [];
-  if (l.slot && l.slot !== '指定なし') parts.push(l.slot);
+  const stock = l.type === 'stock';
+  const parts = [stock ? '仕上り希望' : '納品希望'];
+  if (l.urgent) parts.push('大至急');
+  else {
+    const w = wareki(l.date);
+    if (w) parts.push(`${w.era}${w.year}年`, `${w.m}月${w.d}日（${w.w}）`);
+    if (!stock && l.slot && l.slot !== '指定なし') parts.push(l.slot);
+  }
   return parts.join('\n');
 }
 function lineRow(l) {
   const tr = h('tr');
-  const vals = [l.code, l.item, l.qty, l.remark, dateCell(l), l.letter];
+  const vals = [l.code, l.item, l.qty, l.remark, dateCell(l), l.type === 'stock' ? '在庫' : l.letter];
   COLS.forEach((c, i) => {
     const td = h('td', c[2]);
     if (c[2] === 'c-dest') td.textContent = vals[i];
-    else td.appendChild(h('div', 'cv', vals[i]));
+    else {
+      const cv = h('div', 'cv', vals[i]);
+      if (c[2] === 'c-date') { cv.dataset.lines = 4; if (l.urgent) cv.classList.add('urgent'); }
+      td.appendChild(cv);
+    }
     tr.appendChild(td);
   });
   return tr;
@@ -1058,10 +1110,11 @@ function fitOneLine(e, base, min) {
 }
 // セル：3行を超えたら縮小（下限10pt）。それでも超える分は行の高さを伸ばす
 function fitCell(cv) {
+  const maxLines = Number(cv.dataset.lines) || FIT.lines;
   for (let s = FIT.base; s >= FIT.min - 1e-6; s -= FIT.step) {
     cv.style.fontSize = s + 'pt';
     const lh = s * 1.3 * 96 / 72;
-    if (cv.getBoundingClientRect().height <= lh * FIT.lines + 1) return;
+    if (cv.getBoundingClientRect().height <= lh * maxLines + 1) return;
   }
 }
 const hgt = e => e.getBoundingClientRect().height;
