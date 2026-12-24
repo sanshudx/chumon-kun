@@ -77,7 +77,20 @@ table.list tr.off td{color:#aeaeb2}
 .modal .grid{grid-template-columns:1fr 1fr}
 .modal .full{grid-column:1/-1}
 .req{color:var(--red);margin-left:2px}
-#supplierInput{margin-top:2px}
+.datepick{position:relative}
+.datepick-btn{width:100%;display:flex;align-items:center;justify-content:space-between;gap:8px;border:1px solid var(--line);border-radius:10px;padding:8px 10px;background:#fff;cursor:pointer;font-size:14px;color:var(--text);text-align:left}
+.datepick-btn:hover{border-color:#a1a1a6}
+.datepick-btn svg{color:var(--sub);flex:none}
+.datepick input[type=date]{position:absolute;left:0;bottom:0;width:100%;height:1px;opacity:0;pointer-events:none;border:0;padding:0}
+.combo{position:relative}
+.combo input{padding-right:34px}
+.combo-btn{position:absolute;right:4px;top:50%;transform:translateY(-50%);border:0;background:none;color:var(--sub);cursor:pointer;width:28px;height:28px;display:flex;align-items:center;justify-content:center}
+.combo-list{position:absolute;z-index:30;left:0;right:0;top:calc(100% + 4px);margin:0;padding:4px;list-style:none;background:#fff;border:1px solid var(--line);border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,.12);max-height:300px;overflow:auto}
+.combo-list li{padding:7px 10px;border-radius:8px;cursor:pointer;font-size:13px;color:var(--text)}
+.combo-list li .sub2{display:block;font-size:11px;color:var(--sub)}
+.combo-list li.act{background:#eaf3ff}
+.combo-list li.sel{font-weight:600}
+.combo-list li.none{color:var(--sub);cursor:default}
 .mode-pick{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:20px}
 .mode-pick button{display:flex;align-items:center;gap:12px;padding:16px 20px;border:2px solid var(--line);border-radius:14px;background:#fff;cursor:pointer;font-size:16px;font-weight:600;color:var(--text);text-align:left}
 .mode-pick button:hover{border-color:#a1a1a6}
@@ -186,13 +199,18 @@ table.po td.c-date,table.po td.c-qty{text-align:center}
       <h2>宛先・発注元</h2>
       <div class="grid">
         <label class="f"><span>発行日<span class="req">＊</span></span>
-          <input type="date" id="issueDate">
-          <span class="hint" id="issueWareki"></span>
+          <div class="datepick">
+            <button type="button" class="datepick-btn" id="issueBtn"><span id="issueWareki"></span><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg></button>
+            <input type="date" id="issueDate" tabindex="-1" aria-hidden="true">
+          </div>
         </label>
         <label class="f"><span>仕入先<span class="req">＊</span></span>
-          <select id="supplier"></select>
-          <input id="supplierInput" list="supplierList" placeholder="または検索（会社名・表示名・仕入先コード）" autocomplete="off">
-          <datalist id="supplierList"></datalist>
+          <div class="combo" id="supCombo">
+            <input id="supplierInput" placeholder="選択または入力して検索" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="supList">
+            <button type="button" class="combo-btn" id="supBtn" tabindex="-1" aria-label="一覧を表示"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
+            <ul class="combo-list hidden" id="supList" role="listbox"></ul>
+          </div>
+          <select id="supplier" class="hidden"></select>
           <span class="hint" id="supplierPersons"></span>
         </label>
         <label class="f"><span>発注担当<span class="req">＊</span></span>
@@ -1070,8 +1088,8 @@ function markErrors(f) {
   document.querySelectorAll('.err').forEach(e => e.classList.remove('err'));
   const mark = (scope, k) => { const e = scope.querySelector(`[data-k="${k}"]`); if (e) e.classList.add('err'); };
   const empty = v => !String(v || '').trim();
-  if (!f.issueDate) $('issueDate').classList.add('err');
-  if (!f.supplierId) { $('supplierInput').classList.add('err'); $('supplier').classList.add('err'); }
+  if (!f.issueDate) $('issueBtn').classList.add('err');
+  if (!f.supplierId) $('supplierInput').classList.add('err');
   if (!f.staffId) $('staff').classList.add('err');
   if (f.mode === 'order') {
     [...$('lines').children].forEach((tr, i) => {
@@ -1138,46 +1156,65 @@ function buildSnapshot(f, m, id) {
   return snap;
 }
 
-/* ----- 仕入先：プルダウン（select#supplier）と検索入力を相互に同期 ----- */
-let supplierByText = {};
+/* ----- 仕入先：1つの入力欄で、全件のプルダウン表示と文字での絞り込みを兼ねる（実体は非表示の select#supplier） ----- */
 function supplierText(s) { return s.label + (s.code ? `（${s.code}）` : ''); }
-function renderSupplierList() {
-  const dl = $('supplierList'); dl.innerHTML = '';
-  supplierByText = {};
-  M.suppliers.forEach(s => {
-    let t = supplierText(s);
-    if (supplierByText[t]) t += ` [${s.id}]`;
-    supplierByText[t] = s.id;
-    const o = document.createElement('option');
-    o.value = t;
-    if (s.name && s.name !== s.label) o.label = s.name;   // 会社名でも候補に出る
-    dl.appendChild(o);
-  });
-  syncSupplierInput();
-}
+let supItems = [], supAct = -1;
+function renderSupplierList() { syncSupplierInput(); }
 function syncSupplierInput() {
-  const id = $('supplier').value;
-  const t = Object.keys(supplierByText).find(k => supplierByText[k] === id);
-  $('supplierInput').value = t || '';
+  const s = M && M.suppliers.find(x => x.id === $('supplier').value);
+  $('supplierInput').value = s ? supplierText(s) : '';
 }
-function onSupplierInput(final) {
+function supMatches(q) {
+  q = (q || '').trim();
+  if (!q) return M.suppliers.slice();
+  const n = q.normalize('NFKC').toLowerCase();
+  return M.suppliers.filter(s => [s.label, s.name, s.code, supplierText(s)].some(x => (x || '').normalize('NFKC').toLowerCase().includes(n)));
+}
+function supOpen(showAll) {
+  if (!M) return;
+  const inp = $('supplierInput');
+  supItems = showAll ? M.suppliers.slice() : supMatches(inp.value);
+  const ul = $('supList'); ul.innerHTML = '';
+  if (!supItems.length) { ul.appendChild(h('li', 'none', '該当する仕入先がありません')); }
+  const cur = $('supplier').value;
+  supItems.forEach((s, i) => {
+    const li = h('li', s.id === cur ? 'sel' : '', supplierText(s));
+    li.setAttribute('role', 'option');
+    if (s.name && s.name !== s.label) li.appendChild(h('span', 'sub2', s.name));
+    li.addEventListener('mousedown', e => { e.preventDefault(); supPick(s); });
+    ul.appendChild(li);
+  });
+  supAct = supItems.findIndex(s => s.id === cur);
+  if (supAct < 0 && !showAll && supItems.length) supAct = 0;
+  supHighlight();
+  ul.classList.remove('hidden'); inp.setAttribute('aria-expanded', 'true');
+}
+function supClose() { $('supList').classList.add('hidden'); $('supplierInput').setAttribute('aria-expanded', 'false'); }
+function supHighlight() {
+  [...$('supList').children].forEach((li, i) => li.classList.toggle('act', i === supAct));
+  const a = $('supList').children[supAct]; if (a) a.scrollIntoView({ block: 'nearest' });
+}
+function supPick(s) {
+  $('supplier').value = s ? s.id : '';
+  syncSupplierInput();
+  $('supplierInput').classList.remove('err');
+  supClose(); updateHints();
+}
+// 入力欄を離れたとき：完全一致・コード一致・候補1件なら確定、それ以外は未選択（赤枠）
+function supResolve() {
   const v = $('supplierInput').value.trim();
-  let id = supplierByText[v] || '';
-  if (!id && v) {
-    // 候補を選ばずに打ち込んだ場合：コード完全一致、または一意に絞れたらそれを採用
-    const n = v.normalize('NFKC');
-    const hits = M.suppliers.filter(s => s.code === n || [s.label, s.name, s.code].some(x => (x || '').includes(v)));
-    const exact = M.suppliers.filter(s => s.code === n);
-    if (exact.length === 1) id = exact[0].id;
-    else if (final && hits.length === 1) id = hits[0].id;
-  }
-  $('supplier').value = id;
-  if (final) { if (id) syncSupplierInput(); $('supplierInput').classList.toggle('err', !!v && !id); }
-  updateHints();
+  if (!v) { supPick(null); return; }
+  const n = v.normalize('NFKC');
+  const exact = M.suppliers.find(s => supplierText(s) === v || s.code === n);
+  const hits = supMatches(v);
+  const s = exact || (hits.length === 1 ? hits[0] : null);
+  if (s) supPick(s);
+  else { $('supplier').value = ''; $('supplierInput').classList.add('err'); supClose(); updateHints(); }
 }
 
 function updateHints() {
-  $('issueWareki').textContent = warekiFull($('issueDate').value);
+  $('issueWareki').textContent = warekiFull($('issueDate').value) || '日付を選択';
+  $('issueBtn').classList.remove('err');
   const sup = M && M.suppliers.find(s => s.id === $('supplier').value);
   $('supplierPersons').textContent = sup ? (sup.persons.length ? '宛先：' + sup.persons.map(p => p + ' 様').join('／') : '宛先担当者の登録なし') : '';
   const stf = M && M.staff.find(s => s.id === $('staff').value);
@@ -1562,10 +1599,29 @@ function switchTab(name) {
 }
 document.querySelectorAll('nav.tabs button').forEach(b => b.onclick = () => switchTab(b.dataset.tab));
 $('issueDate').addEventListener('input', updateHints);
-$('supplier').addEventListener('change', () => { syncSupplierInput(); $('supplierInput').classList.remove('err'); $('supplier').classList.remove('err'); updateHints(); });
-$('supplierInput').addEventListener('input', () => onSupplierInput(false));
-$('supplierInput').addEventListener('change', () => onSupplierInput(true));
-$('supplierInput').addEventListener('focus', e => e.target.select());
+(() => {
+  const inp = $('supplierInput');
+  inp.addEventListener('focus', () => { inp.select(); supOpen(true); });
+  inp.addEventListener('click', () => { if ($('supList').classList.contains('hidden')) supOpen(true); });
+  inp.addEventListener('input', () => { inp.classList.remove('err'); supOpen(false); });
+  inp.addEventListener('keydown', e => {
+    const open = !$('supList').classList.contains('hidden');
+    if (e.key === 'ArrowDown') { e.preventDefault(); if (!open) supOpen(true); else { supAct = Math.min(supAct + 1, supItems.length - 1); supHighlight(); } }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); if (open) { supAct = Math.max(supAct - 1, 0); supHighlight(); } }
+    else if (e.key === 'Enter') { e.preventDefault(); if (open && supItems[supAct]) supPick(supItems[supAct]); else supResolve(); }
+    else if (e.key === 'Escape') { supClose(); syncSupplierInput(); }
+  });
+  inp.addEventListener('blur', () => { if (!$('supList').classList.contains('hidden') || inp.value !== '') supResolve(); else supClose(); });
+  $('supBtn').addEventListener('mousedown', e => {
+    e.preventDefault();
+    if ($('supList').classList.contains('hidden')) { inp.focus(); supOpen(true); } else supClose();
+  });
+})();
+$('issueBtn').addEventListener('click', () => {
+  const d = $('issueDate');
+  try { d.showPicker(); } catch (e) { d.style.pointerEvents = 'auto'; d.focus(); d.click(); }
+});
+$('issueDate').addEventListener('change', updateHints);
 $('staff').addEventListener('change', updateHints);
 $('btnClear').onclick = () => { if (confirm('入力内容をクリアしますか？')) clearForm(); };
 $('btnPreview').onclick = previewFromForm;
