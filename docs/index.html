@@ -113,7 +113,14 @@ input:disabled,select:disabled,textarea:disabled{background:#ececf0;color:#aeaeb
 .page .scode{position:absolute;right:15mm;bottom:8mm;font-size:10pt}
 table.po tr.po-sub td{border-top-style:dashed}
 table.po td.c-item .cv.subitem{padding-left:2mm}
-.urg{display:flex;align-items:center;gap:4px;font-size:12px;margin-top:4px;cursor:pointer;white-space:nowrap}
+.urg{display:flex;align-items:center;gap:4px;font-size:12px;cursor:pointer;white-space:nowrap;color:var(--text)}
+.urg input{width:auto;margin:0}
+.dinline{display:flex;align-items:center;gap:8px}
+.dinline input[type=date]{flex:1;min-width:0}
+div.f{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--sub)}
+.caprow{display:flex;align-items:center;gap:12px}
+textarea.auto{resize:none;overflow:hidden;min-height:38px;height:38px;line-height:1.4;padding-top:8px;padding-bottom:8px}
+input:not([type=checkbox]),select{height:38px}
 .urg input{width:auto}
 .stocklbl{display:none;font-size:12px;color:var(--sub);padding-top:9px}
 tr.stock .stocklbl{display:block}
@@ -862,6 +869,7 @@ function lookupRow(tr, fill = true) {
   }
   const name = hit[0];
   if (fill && (itemEl.value.trim() === '' || isAuto)) { itemEl.value = name; tr.dataset.auto = name; }
+  if (itemEl.classList.contains('auto')) autosize(itemEl);
   if (itemEl.value !== name) {
     hint.append('マスタ：' + name + '　');
     const b = h('button', 'link', 'この商品名で置き換える');
@@ -904,7 +912,7 @@ const isFilled = (x, keys) => !!x && (!!x.urgent || keys.some(k => String(x[k] |
 function mkInput(tag, key, ph) {
   const e = document.createElement(tag);
   e.dataset.k = key;
-  if (tag === 'textarea') e.rows = 2;
+  if (tag === 'textarea') { e.rows = 1; e.classList.add('auto'); e.addEventListener('input', () => autosize(e)); }
   if (key === 'date') e.type = 'date';
   if (key === 'slot') { e.setAttribute('list', 'slotList'); e.placeholder = '選択／入力'; }
   if (key === 'destId') { e.className = 'dest'; if (M) opt(e, M.dests, d => d.label, ''); }
@@ -919,15 +927,34 @@ function field(label, el, req) {
   return l;
 }
 // 希望日＋大至急（大至急の影響範囲は data-scope を持つ行・内訳）
-function dateBox() {
-  const w = h('div');
-  w.appendChild(mkInput('input', 'date'));
+// 大至急チェック（大至急の影響範囲は data-scope を持つ行・内訳）
+function urgentBox() {
   const l = h('label', 'urg');
   const c = document.createElement('input'); c.type = 'checkbox'; c.dataset.k = 'urgent';
   c.addEventListener('change', () => applyUrgent(c.closest('[data-scope]')));
-  l.append(c, '大至急'); w.appendChild(l);
+  l.append(c, '大至急');
+  return l;
+}
+// 表の行用：日付欄の右に大至急
+function dateBox() {
+  const w = h('div', 'dinline');
+  w.append(mkInput('input', 'date'), urgentBox());
   return w;
 }
+// 内訳用：見出し（仕掛希望日／納品希望日）の右に大至急
+function dateField(caption) {
+  const f = h('div', 'f');
+  const cap = h('div', 'caprow');
+  cap.append(h('span', null, caption), urgentBox());
+  f.append(cap, mkInput('input', 'date'));
+  return f;
+}
+// 文字が入りきらないときだけ高さを増やす
+function autosize(e) {
+  e.style.height = 'auto';
+  e.style.height = Math.max(e.scrollHeight + 2, 38) + 'px';
+}
+function autosizeAll() { document.querySelectorAll('#lines textarea.auto, #products textarea.auto').forEach(autosize); }
 function applyUrgent(scope) {
   if (!scope) return;
   const u = scope.querySelector('[data-k="urgent"]').checked;
@@ -979,7 +1006,7 @@ function addProduct() {
   };
   b.appendChild(del);
   const st = h('div', 'sub'); st.dataset.sub = 'stock'; st.dataset.scope = '1';
-  st.append(h('div'), h('div', 'sublbl', '在庫分'), field('数量', mkInput('input', 'qty'), true), field('仕掛希望日', dateBox()));
+  st.append(h('div'), h('div', 'sublbl', '在庫分'), field('数量', mkInput('input', 'qty'), true), dateField('仕掛希望日'));
   b.appendChild(st);
   b.appendChild(h('div', 'delivs'));
   const addBtn = h('button', 'link-btn addDeliv', '＋ 納品分を追加'); addBtn.type = 'button';
@@ -1004,7 +1031,7 @@ function addDeliv(b) {
   const n = dl.children.length;
   if (n >= MAX_DELIV) return null;
   const d = h('div', 'sub'); d.dataset.sub = 'deliv'; d.dataset.scope = '1';
-  d.append(h('div'), h('div', 'sublbl', '納品分' + (n + 1)), field('数量', mkInput('input', 'qty'), true), field('納品希望日', dateBox()),
+  d.append(h('div'), h('div', 'sublbl', '納品分' + (n + 1)), field('数量', mkInput('input', 'qty'), true), dateField('納品希望日'),
     field('時間帯', mkInput('input', 'slot')), field('納品先', mkInput('select', 'destId'), true));
   if (n > 0) {
     const x = h('button', 'x', '×'); x.type = 'button'; x.title = 'この納品分を削除';
@@ -1234,6 +1261,7 @@ function setMode(m, ask = true) {
   document.querySelectorAll('#modeSeg button').forEach(b => { const on = b.dataset.mode === mode; b.classList.toggle('on', on); b.setAttribute('aria-checked', on); });
   $('orderBox').classList.toggle('hidden', mode !== 'order');
   $('makeBox').classList.toggle('hidden', mode !== 'make');
+  autosizeAll();
   lastSaved = null;
 }
 function clearForm() {
@@ -1290,6 +1318,7 @@ function fillForm(snap) {
   setCopyFrom(snap.id);
   updateHints();
   lookupAll();
+  autosizeAll();
   if (warn.length) alert('次の項目を確認してください。\n' + warn.join('\n'));
 }
 
