@@ -7,8 +7,7 @@
  * GET  ?action=history&token=...&from=&to=&supplierId=&item=&code=
  * GET  ?action=order&token=...&id=...
  * GET  ?action=products&token=...        … 商品マスタ（品名自動入力用）
- * POST payload={"action":"importProducts","token":"...","fileName":"...","items":[[code,name,unit,kubun],...]}
- * POST payload={"action":"restoreProducts","token":"..."}
+ * POST payload={"action":"importProducts","token":"...","fileName":"...","items":[[code,name],...]}
  * POST payload={"action":"auth","passcode":"..."}
  * POST payload={"action":"save","token":"...","order":{...}}
  */
@@ -33,7 +32,7 @@ const COLS = {
   dests: ['納品先ID', '表示名', '郵便番号', '住所', '会社名', '部署', '担当者', 'TEL', 'FAX', '有効', '並び順'],
   headers: ['内部ID', '発行日', '仕入先ID', '仕入先名', '宛先担当者', '発注担当ID', '発注担当', '特記事項', 'コピー元ID', '保存日時', '印刷スナップショット'],
   lines: ['内部ID', '行No', '商品コード', '品名', '数量', '備考', '納品希望日', '時間帯', '納品先ID', '納品先記号'],
-  products: ['商品コード', '商品名', '単位', '生産区分'],
+  products: ['商品コード', '商品名'],
 };
 
 const MAX_LINES = 5;
@@ -123,7 +122,6 @@ function doPost(e) {
     switch (p.action) {
       case 'save': return saveOrder_(p.order || {});
       case 'importProducts': return importProductsApi_(p);
-      case 'restoreProducts': return restoreProductsApi_();
       default: throw err_('不明なactionです: ' + p.action);
     }
   });
@@ -388,9 +386,7 @@ function str_(v) {
 function dateStr_(v) { return str_(v).slice(0, 10); }
 
 /* ===================== 商品マスタ ===================== */
-// 画面（注文くん）からxlsxを読み込んで送る方式。直前の状態は「商品マスタ_前回」に残す。
-
-const PRODUCTS_BACKUP = '商品マスタ_前回';
+// 画面（注文くん）からxlsxを読み込み、商品コード・商品名だけを送る方式
 
 function onOpen() {
   SpreadsheetApp.getUi().createMenu('注文くん')
@@ -409,21 +405,14 @@ function setProductsInfo_(info) {
 }
 
 function productsInfo_() {
-  const ss = getSS_();
-  const sh = ss.getSheetByName(SH.products);
+  const sh = getSS_().getSheetByName(SH.products);
   let info = {};
   try { info = JSON.parse(PropertiesService.getScriptProperties().getProperty('PRODUCTS_INFO') || '{}'); } catch (e) {}
-  const bk = ss.getSheetByName(PRODUCTS_BACKUP);
-  return {
-    count: sh ? Math.max(0, sh.getLastRow() - 1) : 0,
-    file: info.file || '', at: info.at || '',
-    backup: bk ? { count: Math.max(0, bk.getLastRow() - 1), file: info.backupFile || '', at: info.backupAt || '' } : null,
-  };
+  return { count: sh ? Math.max(0, sh.getLastRow() - 1) : 0, file: info.file || '', at: info.at || '' };
 }
 
 function bumpProductsVersion() {
-  const info = productsInfo_();
-  setProductsInfo_({ file: '（手修正）', at: nowStr_(), backupFile: info.backup ? info.backup.file : '', backupAt: info.backup ? info.backup.at : '' });
+  setProductsInfo_({ file: '（シートを手修正）', at: nowStr_() });
   SpreadsheetApp.getUi().alert('反映しました。各PCで画面を開き直すと新しい商品マスタが読み込まれます。');
 }
 
@@ -433,15 +422,15 @@ function getProducts_() {
   const sh = getSS_().getSheetByName(SH.products);
   const items = [];
   if (sh && sh.getLastRow() > 1) {
-    sh.getRange(2, 1, sh.getLastRow() - 1, 4).getValues().forEach(function (r) {
+    sh.getRange(2, 1, sh.getLastRow() - 1, 2).getValues().forEach(function (r) {
       const code = str_(r[0]);
-      if (code) items.push([code, str_(r[1]), str_(r[2]), str_(r[3])]);
+      if (code) items.push([code, str_(r[1])]);
     });
   }
-  return { version: productsVersion_(), info: productsInfo_(), items: items };
+  return { version: productsVersion_(), items: items };
 }
 
-// POST action=importProducts  { fileName, items:[[code,name,unit,kubun],...] }
+// POST action=importProducts  { fileName, items:[[code,name],...] }
 function importProductsApi_(p) {
   const items = Array.isArray(p.items) ? p.items : [];
   const seen = {};
@@ -451,7 +440,7 @@ function importProductsApi_(p) {
     const code = String(r[0] === undefined ? '' : r[0]).trim();
     if (!code || seen[code]) return;
     seen[code] = true;
-    rows.push([code, String(r[1] || '').trim(), String(r[2] || '').trim(), String(r[3] || '').trim()]);
+    rows.push([code, String(r[1] || '').trim()]);
   });
   if (rows.length < 100) throw err_('取り込める行が少なすぎます（' + rows.length + '件）。ファイルを確認してください');
 
@@ -459,46 +448,16 @@ function importProductsApi_(p) {
   lock.waitLock(30000);
   try {
     const ss = getSS_();
-    const before = productsInfo_();
     let sh = ss.getSheetByName(SH.products);
-    // 直前の商品マスタを退避
-    if (sh && sh.getLastRow() > 1) {
-      const old = ss.getSheetByName(PRODUCTS_BACKUP);
-      if (old) ss.deleteSheet(old);
-      sh.copyTo(ss).setName(PRODUCTS_BACKUP);
-    }
     if (!sh) sh = ss.insertSheet(SH.products);
-    sh.clearContents();
+    sh.clear();
     if (sh.getMaxRows() < rows.length + 1) sh.insertRowsAfter(sh.getMaxRows(), rows.length + 1 - sh.getMaxRows());
     sh.getRange(1, 1, sh.getMaxRows(), 1).setNumberFormat('@');
-    sh.getRange(1, 1, 1, 4).setValues([COLS.products]).setFontWeight('bold').setBackground('#f0efec');
+    sh.getRange(1, 1, 1, 2).setValues([COLS.products]).setFontWeight('bold').setBackground('#f0efec');
     sh.setFrozenRows(1);
-    sh.getRange(2, 1, rows.length, 4).setValues(rows);
-    setProductsInfo_({ file: String(p.fileName || ''), at: nowStr_(), backupFile: before.file, backupAt: before.at });
+    sh.getRange(2, 1, rows.length, 2).setValues(rows);
+    setProductsInfo_({ file: String(p.fileName || ''), at: nowStr_() });
     return { count: rows.length, info: productsInfo_(), version: productsVersion_() };
-  } finally {
-    lock.releaseLock();
-  }
-}
-
-// POST action=restoreProducts  前回の商品マスタと入れ替える（もう一度実行すると元に戻る）
-function restoreProductsApi_() {
-  const lock = LockService.getScriptLock();
-  lock.waitLock(30000);
-  try {
-    const ss = getSS_();
-    const bk = ss.getSheetByName(PRODUCTS_BACKUP);
-    if (!bk) throw err_('前回の商品マスタがありません');
-    const cur = ss.getSheetByName(SH.products);
-    const before = productsInfo_();
-    if (cur) cur.setName('_tmp_商品マスタ');
-    bk.setName(SH.products);
-    if (cur) cur.setName(PRODUCTS_BACKUP);
-    setProductsInfo_({
-      file: before.backup ? before.backup.file : '', at: before.backup ? before.backup.at : '',
-      backupFile: before.file, backupAt: before.at,
-    });
-    return { info: productsInfo_(), version: productsVersion_() };
   } finally {
     lock.releaseLock();
   }

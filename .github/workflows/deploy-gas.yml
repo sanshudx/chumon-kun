@@ -1,0 +1,55 @@
+# gas/ 配下を main に push すると、Apps Script に反映して既存のデプロイを新バージョンに更新する（URLは変わらない）
+name: Deploy GAS
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'gas/**'
+      - '.clasp.json'
+      - '.github/workflows/deploy-gas.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-gas
+  cancel-in-progress: false
+
+env:
+  DEPLOYMENT_ID: AKfycbz468IQDkEMix0pOG_2UhBGidnCBEYrI7Fuc_TxJE2EDRdRXCwL0-ISIHoZJJ7RoGoxzQ
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check secret
+        env:
+          CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
+        run: |
+          if [ -z "$CLASPRC_JSON" ]; then
+            echo "::error::Secret CLASPRC_JSON が未登録です（README の「GASの自動デプロイ」を参照）"
+            exit 1
+          fi
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install clasp
+        run: npm install -g @google/clasp@2.4.2
+
+      - name: Write credentials
+        env:
+          CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
+        run: printf '%s' "$CLASPRC_JSON" > ~/.clasprc.json
+
+      - name: Push code
+        run: clasp push --force
+
+      - name: Update deployment (new version, same URL)
+        run: clasp deploy --deploymentId "$DEPLOYMENT_ID" --description "${GITHUB_SHA::7} $(date -u +%Y-%m-%dT%H:%MZ)"
+
+      - name: Remove credentials
+        if: always()
+        run: rm -f ~/.clasprc.json
