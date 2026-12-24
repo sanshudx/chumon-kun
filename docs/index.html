@@ -78,6 +78,17 @@ table.list tr.off td{color:#aeaeb2}
 .modal .full{grid-column:1/-1}
 .req{color:var(--red)}
 .dcap{font-size:11px;color:var(--sub);margin-bottom:3px}
+.pblock{border:1px solid var(--line);border-radius:14px;padding:12px 14px;margin-bottom:12px}
+.prow{display:grid;grid-template-columns:22px 11% 1fr 20% 20%;gap:8px;align-items:start}
+.prow .no{color:var(--sub);font-size:12px;padding-top:26px;text-align:center}
+.prow label.f,.sub label.f{gap:4px}
+.sub{display:grid;grid-template-columns:22px 70px 16% 190px 110px 1fr 28px;gap:8px;align-items:start;margin-top:8px;padding-top:8px;border-top:1px dashed var(--line)}
+.sublbl{font-size:12px;font-weight:600;padding-top:26px}
+.sub .x{border:0;background:none;color:var(--sub);cursor:pointer;font-size:16px;padding-top:24px}
+.addDeliv{margin:8px 0 0 100px}
+.page .scode{position:absolute;right:15mm;bottom:8mm;font-size:10pt}
+table.po tr.po-sub td{border-top-style:dashed}
+table.po td.c-item .cv.subitem{padding-left:2mm}
 .urg{display:flex;align-items:center;gap:4px;font-size:12px;margin-top:4px;cursor:pointer;white-space:nowrap}
 .urg input{width:auto}
 .stocklbl{display:none;font-size:12px;color:var(--sub);padding-top:9px}
@@ -178,12 +189,23 @@ table.po td.c-date,table.po td.c-qty{text-align:center}
       </div>
     </div>
     <div class="card">
-      <h2>注文明細 <span class="muted">（入力した行だけ印刷。品名・数量は必須。納品希望の行は納品先も必須）</span></h2>
-      <table class="form">
-        <colgroup><col style="width:22px"><col style="width:105px"><col style="width:9%"><col style="width:19%"><col style="width:13%"><col style="width:13%"><col style="width:13%"><col style="width:9%"><col style="width:13%"></colgroup>
-        <thead><tr><th></th><th>区分</th><th>商品コード</th><th>品名</th><th>数量</th><th>備考</th><th>希望日</th><th>時間帯</th><th>納品先</th></tr></thead>
-        <tbody id="lines"></tbody>
-      </table>
+      <div class="seg" id="modeSeg">
+        <button data-mode="make">① 製造依頼</button>
+        <button data-mode="order">② 納品依頼</button>
+      </div>
+      <p class="muted" id="modeHint">最初に、製造依頼か納品依頼かを選んでください。</p>
+      <div id="orderBox" class="hidden">
+        <h2>注文明細 <span class="muted">（入力した行だけ印刷。品名・数量・納品先は必須）</span></h2>
+        <table class="form">
+          <colgroup><col style="width:22px"><col style="width:10%"><col style="width:21%"><col style="width:14%"><col style="width:14%"><col style="width:15%"><col style="width:10%"><col style="width:14%"></colgroup>
+          <thead><tr><th></th><th>商品コード</th><th>品名</th><th>数量</th><th>備考</th><th>納品希望日</th><th>時間帯</th><th>納品先</th></tr></thead>
+          <tbody id="lines"></tbody>
+        </table>
+      </div>
+      <div id="makeBox" class="hidden">
+        <h2>製造する商品 <span class="muted">（品名・製造数は必須。在庫分か納品分のどちらかを入力。納品分は納品先も必須）</span></h2>
+        <div id="products"></div>
+      </div>
       <datalist id="slotList"></datalist>
     </div>
     <div class="card">
@@ -220,8 +242,8 @@ table.po td.c-date,table.po td.c-qty{text-align:center}
     </div>
     <div class="card">
       <table class="list">
-        <thead><tr><th>内部ID</th><th>発行日</th><th>仕入先</th><th>発注担当</th><th>品名（1行目）</th><th>保存日時</th><th></th></tr></thead>
-        <tbody id="hRows"><tr><td colspan="7" class="muted">検索してください</td></tr></tbody>
+        <thead><tr><th>内部ID</th><th>種別</th><th>発行日</th><th>仕入先</th><th>発注担当</th><th>品名（1行目）</th><th>保存日時</th><th></th></tr></thead>
+        <tbody id="hRows"><tr><td colspan="8" class="muted">検索してください</td></tr></tbody>
       </table>
       <p class="muted" id="hCount"></p>
     </div>
@@ -446,7 +468,7 @@ const mockDb = {
 };
 // モック：マスタ管理用の全件データ（有効・並び順付き）
 mockDb.admin = {
-  suppliers: mockDb.masters.suppliers.map((x, i) => ({ id: x.id, label: x.label, name: x.name, p1: x.persons[0] || '', p2: x.persons[1] || '', p3: x.persons[2] || '', active: true, order: i + 1 })),
+  suppliers: mockDb.masters.suppliers.map((x, i) => ({ id: x.id, code: i === 0 ? '30125' : '', label: x.label, name: x.name, p1: x.persons[0] || '', p2: x.persons[1] || '', p3: x.persons[2] || '', active: true, order: i + 1 })),
   staff: mockDb.masters.staff.map((x, i) => Object.assign({}, x, { active: true, order: i + 1 })),
   dests: mockDb.masters.dests.map((x, i) => Object.assign({}, x, { active: true, order: i + 1 })),
 };
@@ -459,7 +481,7 @@ function mockMasters() {
   return {
     settings: { companyZip: st.companyZip, companyAddress: st.companyAddress, companyName: st.companyName,
       greetings: [st.greeting1, st.greeting2, st.greeting3].filter(Boolean), timeSlots: st.timeSlots.split(',').filter(Boolean) },
-    suppliers: act('suppliers').map(x => ({ id: x.id, label: x.label || x.name, name: x.name, persons: [x.p1, x.p2, x.p3].filter(Boolean) })),
+    suppliers: act('suppliers').map(x => ({ id: x.id, label: x.label || x.name, name: x.name, persons: [x.p1, x.p2, x.p3].filter(Boolean), code: x.code || '' })),
     staff: act('staff').map(x => ({ id: x.id, dept: x.dept, name: x.name, tel: x.tel, fax: x.fax })),
     dests: act('dests').map(x => Object.assign({}, x, { label: x.label || x.company })),
   };
@@ -515,10 +537,10 @@ async function mockApi(action, p) {
       (!p.from || s.issueDate >= p.from) && (!p.to || s.issueDate <= p.to) &&
       (!p.supplierId || s.supplier.id === p.supplierId) &&
       (!p.staffIds || p.staffIds.split(',').includes(s.staff.id)) &&
-      (!p.item || s.lines.some(l => l.item.includes(p.item))) &&
-      (!p.code || s.lines.some(l => l.code.includes(p.code)))
-    ).map(s => ({ id: s.id, issueDate: s.issueDate, supplierName: s.supplier.name, staff: `${s.staff.dept} ${s.staff.name}`,
-      firstItem: (s.lines[0] || {}).item?.split('\n')[0] || '', savedAt: s.savedAt, copyFrom: s.copyFrom })).reverse();
+      (!p.item || (s.products || s.lines).some(l => l.item.includes(p.item))) &&
+      (!p.code || (s.products || s.lines).some(l => l.code.includes(p.code)))
+    ).map(s => ({ id: s.id, kind: s.mode === 'make' ? '製造依頼' : '納品依頼', issueDate: s.issueDate, supplierName: s.supplier.name, staff: `${s.staff.dept} ${s.staff.name}`,
+      firstItem: ((s.products || s.lines)[0] || {}).item?.split('\n')[0] || '', savedAt: s.savedAt, copyFrom: s.copyFrom })).reverse();
     return { ok: true, rows, total: rows.length };
   }
   if (action === 'order') {
@@ -571,7 +593,7 @@ async function loadProducts(version) {
     r.items.forEach(([code, name]) => { map[code] = [name]; });
     P = map;
     store.set(PRODUCTS_KEY, { version: r.version, map });
-    [...$('lines').children].forEach(tr => lookupRow(tr));
+    lookupAll();
   } catch (e) {
     if (e instanceof AuthError) { store.del(TOKEN_KEY); showLogin(e.message); }
     else toast('商品マスタを読み込めませんでした。品名は手入力してください');
@@ -581,10 +603,10 @@ async function loadProducts(version) {
 const MDEF = {
   suppliers: {
     title: '仕入先', fields: [
-      ['label', '表示名（プルダウン用・空欄なら会社名）'], ['name', '会社名', true],
+      ['code', '仕入先コード（カクテル・数字のみ）'], ['label', '表示名（プルダウン用・空欄なら会社名）'], ['name', '会社名', true],
       ['p1', '宛先担当者1'], ['p2', '宛先担当者2'], ['p3', '宛先担当者3']],
-    cols: [['id', 'ID'], ['label', '表示名'], ['name', '会社名'], [r => [r.p1, r.p2, r.p3].filter(Boolean).join('／'), '宛先担当者']],
-    hint: '宛先担当者は名字だけ入力してください（印刷時に「様」が付きます）。',
+    cols: [['id', 'ID'], ['code', 'コード'], ['label', '表示名'], ['name', '会社名'], [r => [r.p1, r.p2, r.p3].filter(Boolean).join('／'), '宛先担当者']],
+    hint: '宛先担当者は名字だけ入力してください（印刷時に「様」が付きます）。仕入先コードは注文書の右下に印字されます。',
   },
   staff: {
     title: '発注担当', fields: [['dept', '部署'], ['name', '氏名', true], ['tel', 'TEL'], ['fax', 'FAX']],
@@ -668,6 +690,10 @@ async function saveEdit() {
   const miss = d.fields.filter(f => f[2] && !row[f[0]]).map(f => f[1]);
   if (mKind === 'dests' && !row.label && !row.company) miss.push('表示名か会社名');
   if (miss.length) return alert(miss.join('・') + 'を入力してください');
+  if (row.code !== undefined) {
+    row.code = row.code.normalize('NFKC').replace(/\s/g, '');
+    if (row.code && !/^\d+$/.test(row.code)) return alert('仕入先コードは数字のみで入力してください');
+  }
   try { A = await call(() => apiPost('saveMaster', { kind: mKind, row })); } catch (e) { return; }
   closeEdit(); renderAdmin(); refreshMasters();
   toast('保存しました');
@@ -836,131 +862,241 @@ function renderMasters() {
 }
 
 /* ===================== 入力フォーム ===================== */
+let mode = '';            // 'make'（製造依頼）／'order'（納品依頼）
+const MAX_DELIV = 3;
+const LINE_KEYS = ['code', 'item', 'qty', 'remark', 'date', 'slot', 'destId'];
+const SUB_KEYS = ['qty', 'date', 'slot', 'destId'];
+const P_KEYS = ['code', 'item', 'qty', 'remark'];
+const isFilled = (x, keys) => !!x && (!!x.urgent || keys.some(k => String(x[k] || '').trim() !== ''));
+
+function mkInput(tag, key, ph) {
+  const e = document.createElement(tag);
+  e.dataset.k = key;
+  if (tag === 'textarea') e.rows = 2;
+  if (key === 'date') e.type = 'date';
+  if (key === 'slot') { e.setAttribute('list', 'slotList'); e.placeholder = '選択／入力'; }
+  if (key === 'destId') { e.className = 'dest'; if (M) opt(e, M.dests, d => d.label, ''); }
+  if (ph) e.placeholder = ph;
+  return e;
+}
+function field(label, el) { const l = h('label', 'f'); l.append(label, el); return l; }
+// 希望日＋大至急（大至急の影響範囲は data-scope を持つ行・内訳）
+function dateBox() {
+  const w = h('div');
+  w.appendChild(mkInput('input', 'date'));
+  const l = h('label', 'urg');
+  const c = document.createElement('input'); c.type = 'checkbox'; c.dataset.k = 'urgent';
+  c.addEventListener('change', () => applyUrgent(c.closest('[data-scope]')));
+  l.append(c, '大至急'); w.appendChild(l);
+  return w;
+}
+function applyUrgent(scope) {
+  if (!scope) return;
+  const u = scope.querySelector('[data-k="urgent"]').checked;
+  scope.querySelector('[data-k="date"]').disabled = u;
+  const sl = scope.querySelector('[data-k="slot"]'); if (sl) sl.disabled = u;
+}
+function attachLookup(box) {
+  const code = box.querySelector('[data-k="code"]'), item = box.querySelector('[data-k="item"]');
+  code.addEventListener('change', () => lookupRow(box));
+  code.addEventListener('keydown', ev => { if (ev.key === 'Enter') { ev.preventDefault(); lookupRow(box); } });
+  item.addEventListener('input', () => lookupRow(box, false));
+}
+
+// ② 納品依頼：1行1商品
 function buildLineRows() {
-  const tb = $('lines');
+  const tb = $('lines'); tb.innerHTML = '';
   for (let i = 0; i < MAX_LINES; i++) {
-    const tr = h('tr');
-    tr.dataset.i = i;
+    const tr = h('tr'); tr.dataset.scope = '1';
     tr.appendChild(h('td', 'no', i + 1));
-    const cells = [
-      ['select', 'type'], ['input', 'code'], ['textarea', 'item'], ['textarea', 'qty'], ['textarea', 'remark'],
-      ['input', 'date'], ['input', 'slot'], ['select', 'destId'],
-    ];
-    cells.forEach(([tag, key]) => {
-      const td = h('td');
-      if (key === 'date') td.appendChild(h('div', 'dcap', '納品希望日'));
-      const e = document.createElement(tag);
-      e.dataset.k = key;
-      if (key === 'type') {
-        e.append(new Option('納品希望', 'delivery'), new Option('在庫希望', 'stock'));
-        e.addEventListener('change', () => applyRowState(tr));
-      }
-      if (tag === 'textarea') e.rows = 2;
-      if (key === 'date') e.type = 'date';
-      if (key === 'slot') { e.setAttribute('list', 'slotList'); e.placeholder = '選択／入力'; }
-      if (key === 'destId') e.className = 'dest';
-      td.appendChild(e);
-      if (key === 'date') {
-        const l = h('label', 'urg');
-        const c = document.createElement('input'); c.type = 'checkbox'; c.dataset.k = 'urgent';
-        c.addEventListener('change', () => applyRowState(tr));
-        l.append(c, '大至急'); td.appendChild(l);
-      }
-      if (key === 'slot' || key === 'destId') td.appendChild(h('div', 'stocklbl', key === 'destId' ? '在庫（納品先なし）' : '—'));
-      if (key === 'item') td.appendChild(h('div', 'ihint'));
-      if (key === 'code') {
-        e.addEventListener('change', () => lookupRow(tr));
-        e.addEventListener('keydown', ev => { if (ev.key === 'Enter') { ev.preventDefault(); lookupRow(tr); } });
-      }
-      if (key === 'item') e.addEventListener('input', () => lookupRow(tr, false));
-      tr.appendChild(td);
-    });
+    const add = el => { const td = h('td'); td.appendChild(el); tr.appendChild(td); return td; };
+    add(mkInput('input', 'code'));
+    const tdItem = add(mkInput('textarea', 'item')); tdItem.appendChild(h('div', 'ihint'));
+    add(mkInput('textarea', 'qty')); add(mkInput('textarea', 'remark'));
+    add(dateBox()); add(mkInput('input', 'slot')); add(mkInput('select', 'destId'));
+    attachLookup(tr);
     tb.appendChild(tr);
-    applyRowState(tr);
   }
 }
-// 区分・大至急に応じて入力欄を出し分け
-function applyRowState(tr) {
-  const stock = tr.querySelector('[data-k="type"]').value === 'stock';
-  const urgent = tr.querySelector('[data-k="urgent"]').checked;
-  tr.classList.toggle('stock', stock);
-  tr.querySelector('.dcap').textContent = stock ? '仕上り希望日' : '納品希望日';
-  tr.querySelector('[data-k="date"]').disabled = urgent;
-  tr.querySelector('[data-k="slot"]').disabled = urgent;
+// ① 製造依頼：商品ごとに在庫分・納品分（最大3）
+function buildProducts() {
+  const box = $('products'); box.innerHTML = '';
+  for (let i = 0; i < MAX_LINES; i++) {
+    const b = h('div', 'pblock');
+    const pr = h('div', 'prow');
+    pr.appendChild(h('div', 'no', i + 1));
+    pr.appendChild(field('商品コード', mkInput('input', 'code')));
+    const fi = field('品名', mkInput('textarea', 'item')); fi.appendChild(h('div', 'ihint')); pr.appendChild(fi);
+    pr.appendChild(field('製造数', mkInput('textarea', 'qty', '例：2ロット（40,000枚）')));
+    pr.appendChild(field('備考', mkInput('textarea', 'remark')));
+    b.appendChild(pr);
+    const st = h('div', 'sub'); st.dataset.sub = 'stock'; st.dataset.scope = '1';
+    st.append(h('div'), h('div', 'sublbl', '在庫分'), field('数量', mkInput('input', 'qty')), field('仕掛希望日', dateBox()));
+    b.appendChild(st);
+    b.appendChild(h('div', 'delivs'));
+    const addBtn = h('button', 'link-btn addDeliv', '＋ 納品分を追加'); addBtn.type = 'button';
+    addBtn.onclick = () => { addDeliv(b); };
+    b.appendChild(addBtn);
+    addDeliv(b);
+    attachLookup(b);
+    box.appendChild(b);
+  }
+}
+function addDeliv(b) {
+  const dl = b.querySelector('.delivs');
+  const n = dl.children.length;
+  if (n >= MAX_DELIV) return null;
+  const d = h('div', 'sub'); d.dataset.sub = 'deliv'; d.dataset.scope = '1';
+  d.append(h('div'), h('div', 'sublbl', '納品分' + (n + 1)), field('数量', mkInput('input', 'qty')), field('納品希望日', dateBox()),
+    field('時間帯', mkInput('input', 'slot')), field('納品先', mkInput('select', 'destId')));
+  if (n > 0) {
+    const x = h('button', 'x', '×'); x.type = 'button'; x.title = 'この納品分を削除';
+    x.onclick = () => { d.remove(); renumberDeliv(b); };
+    d.appendChild(x);
+  } else d.appendChild(h('div'));
+  dl.appendChild(d);
+  renumberDeliv(b);
+  return d;
+}
+function renumberDeliv(b) {
+  const ds = [...b.querySelectorAll('[data-sub="deliv"]')];
+  ds.forEach((d, i) => { d.querySelector('.sublbl').textContent = '納品分' + (i + 1); });
+  b.querySelector('.addDeliv').classList.toggle('hidden', ds.length >= MAX_DELIV);
+}
+function lookupAll() { [...$('lines').children, ...document.querySelectorAll('.pblock')].forEach(c => lookupRow(c)); }
+
+function vals(scope) {
+  const o = {};
+  scope.querySelectorAll('[data-k]').forEach(e => { o[e.dataset.k] = e.type === 'checkbox' ? e.checked : e.value.replace(/\s+$/, ''); });
+  if (o.urgent) { o.date = ''; if ('slot' in o) o.slot = ''; }
+  return o;
+}
+function productVals(b) {
+  const p = vals(b.querySelector('.prow'));
+  p.stock = vals(b.querySelector('[data-sub="stock"]'));
+  p.deliveries = [...b.querySelectorAll('[data-sub="deliv"]')].map(d => vals(d));
+  return p;
 }
 function collect() {
   return {
-    issueDate: $('issueDate').value,
-    supplierId: $('supplier').value,
-    staffId: $('staff').value,
-    note: $('note').value.replace(/\s+$/, ''),
-    copyFrom,
-    lines: [...$('lines').children].map(tr => {
-      const o = {};
-      tr.querySelectorAll('[data-k]').forEach(e => { o[e.dataset.k] = e.type === 'checkbox' ? e.checked : e.value.replace(/\s+$/, ''); });
-      if (o.type === 'stock') { o.destId = ''; o.slot = ''; }
-      if (o.urgent) { o.date = ''; o.slot = ''; }
-      return o;
-    }),
+    issueDate: $('issueDate').value, supplierId: $('supplier').value, staffId: $('staff').value,
+    note: $('note').value.replace(/\s+$/, ''), copyFrom, mode,
+    lines: mode === 'order' ? [...$('lines').children].map(tr => vals(tr)) : [],
+    products: mode === 'make' ? [...document.querySelectorAll('.pblock')].map(productVals) : [],
   };
 }
 function formHash(f) { const c = Object.assign({}, f); delete c.copyFrom; return JSON.stringify(c); }
-const lineFilled = l => !!l.urgent || ['code', 'item', 'qty', 'remark', 'date', 'slot', 'destId'].some(k => String(l[k] || '').trim() !== '');
+const productFilled = p => isFilled(p, P_KEYS) || isFilled(p.stock, SUB_KEYS) || (p.deliveries || []).some(d => isFilled(d, SUB_KEYS));
 
 function validate(f, m) {
   const errs = [];
   if (!/^\d{4}-\d{2}-\d{2}$/.test(f.issueDate || '')) errs.push('発行日を入力してください');
   if (!m.suppliers.some(s => s.id === f.supplierId)) errs.push('仕入先を選択してください');
   if (!m.staff.some(s => s.id === f.staffId)) errs.push('発注担当を選択してください');
-  const ls = (f.lines || []).filter(lineFilled);
-  if (!ls.length) errs.push('明細を1行以上入力してください');
-  (f.lines || []).forEach((l, i) => {
-    if (!lineFilled(l)) return;
-    const miss = [];
-    if (!(l.item || '').trim()) miss.push('品名');
-    if (!(l.qty || '').trim()) miss.push('数量');
-    if (l.type !== 'stock' && !l.destId) miss.push('納品先');
-    if (miss.length) errs.push(`${i + 1}行目：${miss.join('・')}を入力してください`);
-  });
+  if (f.mode === 'order') {
+    if (!f.lines.some(l => isFilled(l, LINE_KEYS))) errs.push('明細を1行以上入力してください');
+    f.lines.forEach((l, i) => {
+      if (!isFilled(l, LINE_KEYS)) return;
+      const miss = [];
+      if (!String(l.item || '').trim()) miss.push('品名');
+      if (!String(l.qty || '').trim()) miss.push('数量');
+      if (!l.destId) miss.push('納品先');
+      if (miss.length) errs.push(`${i + 1}行目：${miss.join('・')}を入力してください`);
+    });
+  } else if (f.mode === 'make') {
+    if (!f.products.some(productFilled)) errs.push('製造する商品を1件以上入力してください');
+    f.products.forEach((p, i) => {
+      if (!productFilled(p)) return;
+      const w = `${i + 1}件目`, miss = [];
+      if (!String(p.item || '').trim()) miss.push('品名');
+      if (!String(p.qty || '').trim()) miss.push('製造数');
+      if (miss.length) errs.push(`${w}：${miss.join('・')}を入力してください`);
+      const st = isFilled(p.stock, SUB_KEYS);
+      if (st && !String(p.stock.qty || '').trim()) errs.push(`${w}（在庫分）：数量を入力してください`);
+      let dv = 0;
+      p.deliveries.forEach((d, k) => {
+        if (!isFilled(d, SUB_KEYS)) return;
+        dv++;
+        const m2 = [];
+        if (!String(d.qty || '').trim()) m2.push('数量');
+        if (!d.destId) m2.push('納品先');
+        if (m2.length) errs.push(`${w}（納品分${k + 1}）：${m2.join('・')}を入力してください`);
+      });
+      if (!st && !dv) errs.push(`${w}：在庫分か納品分を入力してください`);
+    });
+  } else errs.push('製造依頼か納品依頼かを選んでください');
   return errs;
 }
 function markErrors(f) {
   document.querySelectorAll('.err').forEach(e => e.classList.remove('err'));
+  const mark = (scope, k) => { const e = scope.querySelector(`[data-k="${k}"]`); if (e) e.classList.add('err'); };
+  const empty = v => !String(v || '').trim();
   if (!f.issueDate) $('issueDate').classList.add('err');
   if (!f.supplierId) $('supplier').classList.add('err');
   if (!f.staffId) $('staff').classList.add('err');
-  [...$('lines').children].forEach((tr, i) => {
-    const l = f.lines[i];
-    if (!lineFilled(l)) return;
-    ['item', 'qty', 'destId'].forEach(k => {
-      if (k === 'destId' && l.type === 'stock') return;
-      if (!(l[k] || '').trim()) tr.querySelector(`[data-k="${k}"]`).classList.add('err');
+  if (f.mode === 'order') {
+    [...$('lines').children].forEach((tr, i) => {
+      const l = f.lines[i]; if (!isFilled(l, LINE_KEYS)) return;
+      ['item', 'qty', 'destId'].forEach(k => { if (empty(l[k])) mark(tr, k); });
     });
-  });
+  } else if (f.mode === 'make') {
+    [...document.querySelectorAll('.pblock')].forEach((b, i) => {
+      const p = f.products[i]; if (!productFilled(p)) return;
+      const pr = b.querySelector('.prow');
+      ['item', 'qty'].forEach(k => { if (empty(p[k])) mark(pr, k); });
+      const stEl = b.querySelector('[data-sub="stock"]');
+      const st = isFilled(p.stock, SUB_KEYS);
+      if (st && empty(p.stock.qty)) mark(stEl, 'qty');
+      let dv = 0;
+      [...b.querySelectorAll('[data-sub="deliv"]')].forEach((d, k) => {
+        const x = p.deliveries[k]; if (!isFilled(x, SUB_KEYS)) return;
+        dv++;
+        if (empty(x.qty)) mark(d, 'qty');
+        if (!x.destId) mark(d, 'destId');
+      });
+      if (!st && !dv) mark(stEl, 'qty');
+    });
+  }
 }
 
+// 画面プレビュー用スナップショット（保存時はGAS側で同じ形を作る）
 function buildSnapshot(f, m, id) {
   const sup = m.suppliers.find(s => s.id === f.supplierId);
   const stf = m.staff.find(s => s.id === f.staffId);
-  const letters = {}; const dests = [];
-  const lines = f.lines.filter(lineFilled).map((l, i) => {
-    const stock = l.type === 'stock';
-    if (!stock && !letters[l.destId]) {
-      const d = m.dests.find(x => x.id === l.destId);
-      letters[l.destId] = String.fromCharCode(65 + dests.length);
-      dests.push(Object.assign({ letter: letters[l.destId] }, d));
+  const letters = {}, dests = [];
+  const letterOf = destId => {
+    if (!letters[destId]) {
+      letters[destId] = String.fromCharCode(65 + dests.length);
+      dests.push(Object.assign({ letter: letters[destId] }, m.dests.find(x => x.id === destId)));
     }
-    return { no: i + 1, code: l.code || '', item: l.item || '', qty: l.qty || '', remark: l.remark || '',
-      date: l.urgent ? '' : (l.date || ''), slot: (l.urgent || stock) ? '' : (l.slot || ''),
-      destId: stock ? '' : l.destId, letter: stock ? '' : letters[l.destId], type: stock ? 'stock' : 'delivery', urgent: !!l.urgent };
-  });
-  return {
-    id, issueDate: f.issueDate,
-    supplier: { id: sup.id, name: sup.name, persons: sup.persons },
+    return letters[destId];
+  };
+  const snap = {
+    id, mode: f.mode, issueDate: f.issueDate,
+    supplier: { id: sup.id, name: sup.name, persons: sup.persons, code: sup.code || '' },
     staff: stf,
     company: { zip: m.settings.companyZip, address: m.settings.companyAddress, name: m.settings.companyName },
-    greetings: m.settings.greetings, note: f.note || '', copyFrom: f.copyFrom || '', lines, dests,
+    greetings: m.settings.greetings, note: f.note || '', copyFrom: f.copyFrom || '', dests,
   };
+  if (f.mode === 'order') {
+    snap.lines = f.lines.filter(l => isFilled(l, LINE_KEYS)).map((l, i) => ({
+      no: i + 1, code: l.code, item: l.item, qty: l.qty, remark: l.remark, date: l.urgent ? '' : l.date, slot: l.urgent ? '' : l.slot,
+      destId: l.destId, letter: letterOf(l.destId), type: 'delivery', urgent: !!l.urgent }));
+    snap.title = '注文書';
+  } else {
+    let anyD = false;
+    snap.products = f.products.filter(productFilled).map((p, i) => {
+      const r = { no: i + 1, code: p.code, item: p.item, qty: p.qty, remark: p.remark, stock: null, deliveries: [] };
+      if (isFilled(p.stock, SUB_KEYS)) r.stock = { qty: p.stock.qty, date: p.stock.urgent ? '' : p.stock.date, urgent: !!p.stock.urgent };
+      p.deliveries.filter(d => isFilled(d, SUB_KEYS)).forEach(d => {
+        anyD = true;
+        r.deliveries.push({ qty: d.qty, date: d.urgent ? '' : d.date, slot: d.urgent ? '' : d.slot, destId: d.destId, letter: letterOf(d.destId), urgent: !!d.urgent });
+      });
+      return r;
+    });
+    snap.title = anyD ? '仕掛依頼書　兼　注文書' : '仕掛依頼書';
+  }
+  return snap;
 }
 
 function updateHints() {
@@ -971,18 +1107,38 @@ function updateHints() {
   $('staffInfo').textContent = stf ? [stf.tel && 'TEL ' + stf.tel, stf.fax && 'FAX ' + stf.fax].filter(Boolean).join('　') : '';
 }
 function setCopyFrom(id) { copyFrom = id || ''; }
+function hasDetail(m) {
+  if (m === 'order') return [...$('lines').children].some(tr => isFilled(vals(tr), LINE_KEYS));
+  return [...document.querySelectorAll('.pblock')].some(b => productFilled(productVals(b)));
+}
+function setMode(m, ask = true) {
+  if (m === mode) return;
+  if (ask && mode && hasDetail(mode) && !confirm('切り替えると、入力中の明細は消えます。よろしいですか？')) return;
+  if (mode === 'order') buildLineRows();
+  if (mode === 'make') buildProducts();
+  mode = m;
+  document.querySelectorAll('#modeSeg button').forEach(b => b.classList.toggle('on', b.dataset.mode === mode));
+  $('orderBox').classList.toggle('hidden', mode !== 'order');
+  $('makeBox').classList.toggle('hidden', mode !== 'make');
+  $('modeHint').textContent = mode === 'make'
+    ? '製造して欲しい商品と製造数を入力し、そのうち在庫しておいて欲しい分・送って欲しい分を指定します。'
+    : '先方の在庫から送って欲しい商品を指定します。';
+  lastSaved = null;
+}
 function clearForm() {
   $('issueDate').value = todayIso();
   $('supplier').value = ''; $('staff').value = ''; $('note').value = '';
-  $('lines').querySelectorAll('[data-k]').forEach(e => {
-    if (e.type === 'checkbox') e.checked = false;
-    else if (e.dataset.k === 'type') e.value = 'delivery';
-    else e.value = '';
-  });
-  [...$('lines').children].forEach(tr => { tr.dataset.auto = ''; tr.querySelector('.ihint').innerHTML = ''; applyRowState(tr); });
+  buildLineRows(); buildProducts();
   document.querySelectorAll('.err').forEach(e => e.classList.remove('err'));
   setCopyFrom(''); lastSaved = null; $('savedInfo').textContent = '';
   updateHints();
+}
+function setVals(scope, o) {
+  scope.querySelectorAll('[data-k]').forEach(e => {
+    const k = e.dataset.k; if (!(k in o)) return;
+    if (e.type === 'checkbox') e.checked = !!o[k]; else e.value = o[k] || '';
+  });
+  if (scope.dataset.scope) applyUrgent(scope);
 }
 function fillForm(snap) {
   clearForm();
@@ -991,29 +1147,48 @@ function fillForm(snap) {
   if (M.suppliers.some(s => s.id === snap.supplier.id)) $('supplier').value = snap.supplier.id; else warn.push(`仕入先「${snap.supplier.name}」は現在無効です`);
   if (M.staff.some(s => s.id === snap.staff.id)) $('staff').value = snap.staff.id; else warn.push(`発注担当「${snap.staff.name}」は現在無効です`);
   $('note').value = snap.note || '';
-  const trs = [...$('lines').children];
-  snap.lines.forEach((l, i) => {
-    const tr = trs[i]; if (!tr) return;
-    ['code', 'item', 'qty', 'remark', 'date', 'slot'].forEach(k => { tr.querySelector(`[data-k="${k}"]`).value = l[k] || ''; });
-    tr.querySelector('[data-k="type"]').value = l.type === 'stock' ? 'stock' : 'delivery';
-    tr.querySelector('[data-k="urgent"]').checked = !!l.urgent;
-    applyRowState(tr);
-    if (l.type === 'stock') return;
-    if (M.dests.some(d => d.id === l.destId)) tr.querySelector('[data-k="destId"]').value = l.destId;
-    else warn.push(`${i + 1}行目の納品先は現在無効です`);
-  });
+  const destOk = id => M.dests.some(d => d.id === id);
+  if (snap.products) {
+    setMode('make', false);
+    const bs = [...document.querySelectorAll('.pblock')];
+    snap.products.forEach((p, i) => {
+      const b = bs[i]; if (!b) return;
+      setVals(b.querySelector('.prow'), { code: p.code, item: p.item, qty: p.qty, remark: p.remark });
+      if (p.stock) setVals(b.querySelector('[data-sub="stock"]'), p.stock);
+      p.deliveries.forEach((d, k) => {
+        const el = k === 0 ? b.querySelector('[data-sub="deliv"]') : addDeliv(b);
+        if (!el) return;
+        const ok = destOk(d.destId);
+        setVals(el, Object.assign({}, d, { destId: ok ? d.destId : '' }));
+        if (!ok) warn.push(`${i + 1}件目の納品分${k + 1}の納品先は現在無効です`);
+      });
+    });
+  } else {
+    setMode('order', false);
+    const trs = [...$('lines').children];
+    snap.lines.forEach((l, i) => {
+      const tr = trs[i]; if (!tr) return;
+      const ok = l.type !== 'stock' && destOk(l.destId);
+      setVals(tr, Object.assign({}, l, { destId: ok ? l.destId : '' }));
+      if (l.type === 'stock') warn.push(`${i + 1}行目は旧形式の在庫希望です。納品先を選ぶか、製造依頼で作り直してください`);
+      else if (!ok) warn.push(`${i + 1}行目の納品先は現在無効です`);
+    });
+  }
   setCopyFrom(snap.id);
   updateHints();
-  [...$('lines').children].forEach(tr => lookupRow(tr));
-  if (warn.length) alert('次の項目を選び直してください。\n' + warn.join('\n'));
+  lookupAll();
+  if (warn.length) alert('次の項目を確認してください。\n' + warn.join('\n'));
 }
 
 /* ===================== 印刷レイアウト ===================== */
 function zipText(z) { z = (z || '').replace(/^〒\s*/, ''); return z ? '〒' + z : ''; }
+// 旧形式（モード導入前）の履歴にも対応
+const isLegacyStock = s => !s.mode && (s.lines || []).some(l => l.type === 'stock');
+function snapTitle(s) { return s.title || (isLegacyStock(s) ? '注文書・仕掛依頼書' : '注文書'); }
 
 function firstHeader(s) {
   const b = h('div', 'blk');
-  b.appendChild(h('div', 'po-title', '注文書・仕掛依頼書'));
+  b.appendChild(h('div', 'po-title', snapTitle(s)));
   b.appendChild(h('div', 'po-date', warekiFull(s.issueDate)));
   const parties = h('div', 'po-parties');
   const to = h('div', 'po-to');
@@ -1035,46 +1210,68 @@ function firstHeader(s) {
 function contHeader(s) {
   const b = h('div', 'blk');
   const c = h('div', 'po-cont');
-  c.append(h('span', 't', '注文書・仕掛依頼書（続き）'), h('span', 's', `${s.supplier.name}　／　${warekiFull(s.issueDate)}`));
+  c.append(h('span', 't', snapTitle(s) + '（続き）'), h('span', 's', `${s.supplier.name}　／　${warekiFull(s.issueDate)}`));
   b.appendChild(c);
   return b;
 }
-const COLS = [['商品コード', 24, 'c-code'], ['品名', 48, 'c-item'], ['数量', 30, 'c-qty'], ['備考', 30, 'c-remark'], ['希望日', 34, 'c-date'], ['納品先', 14, 'c-dest']];
-function newTable() {
+const COLS = [['商品コード', 24, 'c-code'], ['品名', 48, 'c-item'], ['数量', 30, 'c-qty'], ['備考', 30, 'c-remark'], ['納品希望日', 34, 'c-date'], ['納品先', 14, 'c-dest']];
+function newTable(dateHead) {
   const t = h('table', 'po');
   const cg = h('colgroup');
   COLS.forEach(c => { const col = h('col'); col.style.width = c[1] + 'mm'; cg.appendChild(col); });
   const th = h('thead'); const tr = h('tr');
-  COLS.forEach(c => tr.appendChild(h('th', null, c[0])));
+  COLS.forEach(c => tr.appendChild(h('th', null, c[2] === 'c-date' ? dateHead : c[0])));
   th.appendChild(tr);
   t.append(cg, th, h('tbody'));
   return t;
 }
-function dateCell(l) {
-  const stock = l.type === 'stock';
-  const parts = [stock ? '仕上り希望' : '納品希望'];
-  if (l.urgent) parts.push('大至急');
+// 希望日セル：label があれば1行目に（仕掛希望／納品希望）
+function dateText(label, date, urgent, slot) {
+  const parts = label ? [label] : [];
+  if (urgent) parts.push('大至急');
   else {
-    const w = wareki(l.date);
+    const w = wareki(date);
     if (w) parts.push(`${w.era}${w.year}年`, `${w.m}月${w.d}日（${w.w}）`);
-    if (!stock && l.slot && l.slot !== '指定なし') parts.push(l.slot);
+    if (slot && slot !== '指定なし') parts.push(slot);
   }
   return parts.join('\n');
 }
-function lineRow(l) {
-  const tr = h('tr');
-  const vals = [l.code, l.item, l.qty, l.remark, dateCell(l), l.type === 'stock' ? '在庫' : l.letter];
+function poRow(cells, sub) {
+  const tr = h('tr', sub ? 'po-sub' : '');
   COLS.forEach((c, i) => {
     const td = h('td', c[2]);
-    if (c[2] === 'c-dest') td.textContent = vals[i];
+    if (c[2] === 'c-dest') td.textContent = cells[i] || '';
     else {
-      const cv = h('div', 'cv', vals[i]);
-      if (c[2] === 'c-date') { cv.dataset.lines = 4; if (l.urgent) cv.classList.add('urgent'); }
+      const cv = h('div', 'cv' + (sub && c[2] === 'c-item' ? ' subitem' : ''), cells[i] || '');
+      if (c[2] === 'c-date') cv.dataset.lines = 4;
       td.appendChild(cv);
     }
     tr.appendChild(td);
   });
   return tr;
+}
+// 改ページの単位（グループ）ごとの行。製造依頼は商品＋内訳で1グループ
+function rowGroups(s) {
+  if (s.products) {
+    return {
+      dateHead: '希望日',
+      groups: s.products.map(p => {
+        const g = [poRow([p.code, p.item, p.qty, p.remark, '', ''])];
+        if (p.stock) g.push(poRow(['', '└ 在庫', p.stock.qty, '', dateText('仕掛希望', p.stock.date, p.stock.urgent), '在庫'], true));
+        p.deliveries.forEach(d => g.push(poRow(['', '└ 納品', d.qty, '', dateText('納品希望', d.date, d.urgent, d.slot), d.letter], true)));
+        return g;
+      }),
+    };
+  }
+  const legacy = isLegacyStock(s);
+  return {
+    dateHead: legacy ? '希望日' : '納品希望日',
+    groups: s.lines.map(l => {
+      const stock = l.type === 'stock';
+      const label = legacy ? (stock ? '仕上り希望' : '納品希望') : '';
+      return [poRow([l.code, l.item, l.qty, l.remark, dateText(label, l.date, l.urgent, stock ? '' : l.slot), stock ? '在庫' : l.letter])];
+    }),
+  };
 }
 function destText(d) {
   const l1 = [zipText(d.zip), d.address].filter(Boolean).join('　');
@@ -1108,7 +1305,7 @@ function fitOneLine(e, base, min) {
   }
   e.classList.add('wrap');
 }
-// セル：3行を超えたら縮小（下限10pt）。それでも超える分は行の高さを伸ばす
+// セル：上限行数を超えたら縮小（下限10pt）。それでも超える分は行の高さを伸ばす
 function fitCell(cv) {
   const maxLines = Number(cv.dataset.lines) || FIT.lines;
   for (let s = FIT.base; s >= FIT.min - 1e-6; s -= FIT.step) {
@@ -1131,17 +1328,18 @@ async function renderPages(s) {
   const firstH = hgt(first);
   const cont = contHeader(s); ms.appendChild(cont);
   const contH = hgt(cont);
-  const mt = newTable(); ms.appendChild(mt);
-  const rows = s.lines.map(l => { const r = lineRow(l); mt.tBodies[0].appendChild(r); return r; });
-  rows.forEach(r => r.querySelectorAll('.cv').forEach(fitCell));
+  const { dateHead, groups } = rowGroups(s);
+  const mt = newTable(dateHead); ms.appendChild(mt);
+  groups.forEach(g => g.forEach(r => mt.tBodies[0].appendChild(r)));
+  groups.forEach(g => g.forEach(r => r.querySelectorAll('.cv').forEach(fitCell)));
   const theadH = hgt(mt.tHead) + 2;
-  const rowH = rows.map(hgt);
+  const groupH = groups.map(g => g.reduce((a, r) => a + hgt(r), 0));
   const tails = tailItems(s);
   tails.forEach(t => ms.appendChild(t));
   const tailH = tails.map(hgt);
   const tailSum = tailH.reduce((a, b) => a + b, 0);
 
-  // 改ページ割付
+  // 改ページ割付（商品とその内訳は分けない）
   const pages = [];
   let p;
   const newPage = isFirst => {
@@ -1149,17 +1347,14 @@ async function renderPages(s) {
     p.items.push({ node: isFirst ? first : cont }); p.used += isFirst ? firstH : contH;
   };
   newPage(true);
-  rows.forEach((r, i) => {
-    const needHead = !p.table;
-    const need = rowH[i] + (needHead ? theadH : 0);
-    if (p.used + need > limit && p.table && p.table.rows > 0) { newPage(false); }
-    if (!p.table) { p.table = { rows: 0, nodes: [] }; p.items.push({ table: p.table }); p.used += theadH; }
-    p.table.nodes.push(r); p.table.rows++; p.used += rowH[i];
+  groups.forEach((g, i) => {
+    const need = groupH[i] + (p.table ? 0 : theadH);
+    if (p.used + need > limit && p.table && p.table.nodes.length > 0) newPage(false);
+    if (!p.table) { p.table = { nodes: [] }; p.items.push({ table: p.table }); p.used += theadH; }
+    g.forEach(r => p.table.nodes.push(r)); p.used += groupH[i];
   });
   if (tails.length) {
-    if (p.used + tailSum > limit) {
-      if (contH + tailSum <= limit) newPage(false);
-    }
+    if (p.used + tailSum > limit && contH + tailSum <= limit) newPage(false);
     tails.forEach((t, i) => {
       if (p.used + tailH[i] > limit && p.items.length > 1) newPage(false);
       p.items.push({ node: t }); p.used += tailH[i];
@@ -1173,14 +1368,13 @@ async function renderPages(s) {
     const content = h('div', 'content');
     pg.items.forEach(it => {
       if (it.table) {
-        const t = newTable();
+        const t = newTable(dateHead);
         it.table.nodes.forEach(r => t.tBodies[0].appendChild(r.cloneNode(true)));
         content.appendChild(t);
-      } else {
-        content.appendChild(it.node.cloneNode(true));
-      }
+      } else content.appendChild(it.node.cloneNode(true));
     });
     page.append(content, h('div', 'pno', `${idx + 1}/${pages.length}`));
+    if (s.supplier.code) page.appendChild(h('div', 'scode', s.supplier.code));
     out.appendChild(page);
   });
   ms.innerHTML = '';
@@ -1259,10 +1453,10 @@ async function searchHistory() {
     }));
   } catch (e) { return; }
   const tb = $('hRows'); tb.innerHTML = '';
-  if (!r.rows.length) { tb.innerHTML = '<tr><td colspan="7" class="muted">該当なし</td></tr>'; }
+  if (!r.rows.length) { tb.innerHTML = '<tr><td colspan="8" class="muted">該当なし</td></tr>'; }
   r.rows.forEach(x => {
     const tr = h('tr');
-    [x.id, x.issueDate.replace(/-/g, '/'), x.supplierName, x.staff, x.firstItem, x.savedAt].forEach(v => tr.appendChild(h('td', null, v)));
+    [x.id, x.kind || '納品依頼', x.issueDate.replace(/-/g, '/'), x.supplierName, x.staff, x.firstItem, x.savedAt].forEach(v => tr.appendChild(h('td', null, v)));
     const ops = h('td', 'ops');
     const b1 = h('button', 'btn small', '再印刷'); b1.onclick = () => reprint(x.id);
     const b2 = h('button', 'btn small', 'コピーして作成'); b2.onclick = () => copyOrder(x.id);
@@ -1298,6 +1492,7 @@ $('btnClear').onclick = () => { if (confirm('入力内容をクリアします�
 $('btnPreview').onclick = previewFromForm;
 $('btnPrint').onclick = saveAndPrint;
 $('btnSearch').onclick = searchHistory;
+document.querySelectorAll('#modeSeg button').forEach(b => b.onclick = () => setMode(b.dataset.mode));
 $('hStaffAll').onclick = () => setAllStaff(true);
 $('hStaffNone').onclick = () => setAllStaff(false);
 $('pmFile').addEventListener('change', e => parseProductFile(e.target.files[0]));
@@ -1318,7 +1513,7 @@ $('passcode').addEventListener('keydown', e => { if (e.key === 'Enter') doLogin(
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && $('preview').classList.contains('show')) closePreview(); });
 
 (async function init() {
-  buildLineRows();
+  buildLineRows(); buildProducts();
   $('issueDate').value = todayIso();
   $('modeLabel').textContent = MOCK ? 'モック動作中（保存はこの画面内のみ）' : '';
   if (!MOCK && !token()) return showLogin();

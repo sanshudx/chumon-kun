@@ -33,10 +33,10 @@ const SH = {
 
 const COLS = {
   settings: ['項目', '値'],
-  suppliers: ['仕入先ID', '表示名', '会社名', '宛先担当者1', '宛先担当者2', '宛先担当者3', '有効', '並び順'],
+  suppliers: ['仕入先ID', '表示名', '会社名', '宛先担当者1', '宛先担当者2', '宛先担当者3', '有効', '並び順', '仕入先コード'],
   staff: ['担当ID', '部署', '氏名', 'TEL', 'FAX', '有効', '並び順'],
   dests: ['納品先ID', '表示名', '郵便番号', '住所', '会社名', '部署', '担当者', 'TEL', 'FAX', '有効', '並び順'],
-  headers: ['内部ID', '発行日', '仕入先ID', '仕入先名', '宛先担当者', '発注担当ID', '発注担当', '特記事項', 'コピー元ID', '保存日時', '印刷スナップショット'],
+  headers: ['内部ID', '発行日', '仕入先ID', '仕入先名', '宛先担当者', '発注担当ID', '発注担当', '特記事項', 'コピー元ID', '保存日時', '印刷スナップショット', '種別'],
   lines: ['内部ID', '行No', '商品コード', '品名', '数量', '備考', '納品希望日', '時間帯', '納品先ID', '納品先記号', '区分', '大至急'],
   products: ['商品コード', '商品名'],
 };
@@ -217,6 +217,7 @@ function supplierObj_(r) {
     label: str_(r['表示名']) || str_(r['会社名']),
     name: str_(r['会社名']),
     persons: [r['宛先担当者1'], r['宛先担当者2'], r['宛先担当者3']].map(str_).filter(Boolean),
+    code: str_(r['仕入先コード']),
   };
 }
 function staffObj_(r) {
@@ -256,6 +257,7 @@ function active_(list) {
 
 /* ===================== 保存 ===================== */
 
+// mode: 'make'（製造依頼）／'order'（納品依頼）
 function saveOrder_(o) {
   const m = getMasters_();
   const sup = find_(m.suppliers, o.supplierId);
@@ -263,64 +265,96 @@ function saveOrder_(o) {
   if (!sup) throw err_('仕入先が見つかりません（無効化された可能性があります）');
   if (!stf) throw err_('発注担当が見つかりません（無効化された可能性があります）');
   if (!/^\d{4}-\d{2}-\d{2}$/.test(o.issueDate || '')) throw err_('発行日が不正です');
-
-  const lines = (o.lines || []).slice(0, MAX_LINES).filter(lineFilled_);
-  if (!lines.length) throw err_('明細を1行以上入力してください');
+  const mode = o.mode === 'make' ? 'make' : 'order';
 
   // 納品先記号を出現順に採番
-  const letters = {};
-  const dests = [];
-  lines.forEach(function (l, i) {
-    l.type = l.type === 'stock' ? 'stock' : 'delivery';
-    l.urgent = !!l.urgent;
-    if (l.type === 'stock') { l.destId = ''; l.slot = ''; }
-    if (l.urgent) { l.date = ''; l.slot = ''; }
-    if (!str_(l.item) || !str_(l.qty)) throw err_((i + 1) + '行目：品名・数量は必須です');
-    if (l.date && !/^\d{4}-\d{2}-\d{2}$/.test(l.date)) throw err_((i + 1) + '行目：希望日が不正です');
-    if (l.type === 'stock') return;
-    if (!l.destId) throw err_((i + 1) + '行目：納品希望の行は納品先が必須です');
-    const d = find_(m.dests, l.destId);
-    if (!d) throw err_((i + 1) + '行目：納品先が見つかりません');
-    if (!letters[d.id]) {
-      letters[d.id] = String.fromCharCode(65 + dests.length);
-      dests.push(Object.assign({ letter: letters[d.id] }, d));
-    }
-  });
+  const letters = {}, dests = [];
+  const letterOf = function (destId, where) {
+    if (!destId) throw err_(where + '：納品先を選択してください');
+    const d = find_(m.dests, destId);
+    if (!d) throw err_(where + '：納品先が見つかりません（無効化された可能性があります）');
+    if (!letters[d.id]) { letters[d.id] = String.fromCharCode(65 + dests.length); dests.push(Object.assign({ letter: letters[d.id] }, d)); }
+    return letters[d.id];
+  };
+  const dateOk = function (d, where) { if (d && !/^\d{4}-\d{2}-\d{2}$/.test(d)) throw err_(where + '：希望日が不正です'); };
+  const filled = function (x, keys) { return !!x && (!!x.urgent || keys.some(function (k) { return str_(x[k]) !== ''; })); };
+
+  const snapBase = {
+    mode: mode,
+    supplier: { id: sup.id, name: sup.name, persons: sup.persons, code: sup.code },
+    staff: stf,
+    company: { zip: m.settings.companyZip, address: m.settings.companyAddress, name: m.settings.companyName },
+    greetings: m.settings.greetings,
+    note: str_(o.note), copyFrom: str_(o.copyFrom), issueDate: o.issueDate,
+  };
+  const sheetRows = [];   // 注文明細シート用（idは後で付与）
+
+  if (mode === 'order') {
+    const lines = (o.lines || []).slice(0, MAX_LINES).filter(function (l) { return filled(l, ['code', 'item', 'qty', 'remark', 'date', 'slot', 'destId']); });
+    if (!lines.length) throw err_('明細を1行以上入力してください');
+    snapBase.lines = lines.map(function (l, i) {
+      const where = (i + 1) + '行目';
+      if (!str_(l.item) || !str_(l.qty)) throw err_(where + '：品名・数量は必須です');
+      const urgent = !!l.urgent;
+      dateOk(l.date, where);
+      const letter = letterOf(l.destId, where);
+      const r = { no: i + 1, code: str_(l.code), item: str_(l.item), qty: str_(l.qty), remark: str_(l.remark),
+        date: urgent ? '' : str_(l.date), slot: urgent ? '' : str_(l.slot), destId: l.destId, letter: letter, type: 'delivery', urgent: urgent };
+      sheetRows.push([r.no, r.code, r.item, r.qty, r.remark, r.date, r.slot, r.destId, r.letter, '納品', urgent ? '大至急' : '']);
+      return r;
+    });
+    snapBase.title = '注文書';
+  } else {
+    const subKeys = ['qty', 'date', 'slot', 'destId'];
+    const products = (o.products || []).slice(0, MAX_LINES).filter(function (p) {
+      return filled(p, ['code', 'item', 'qty', 'remark']) || filled(p.stock, subKeys) || (p.deliveries || []).some(function (d) { return filled(d, subKeys); });
+    });
+    if (!products.length) throw err_('製造する商品を1件以上入力してください');
+    let anyDelivery = false;
+    snapBase.products = products.map(function (p, i) {
+      const where = (i + 1) + '件目';
+      if (!str_(p.item) || !str_(p.qty)) throw err_(where + '：品名・製造数は必須です');
+      const r = { no: i + 1, code: str_(p.code), item: str_(p.item), qty: str_(p.qty), remark: str_(p.remark), stock: null, deliveries: [] };
+      sheetRows.push([r.no, r.code, r.item, r.qty, r.remark, '', '', '', '', '製造', '']);
+      if (filled(p.stock, subKeys)) {
+        const s = p.stock, urgent = !!s.urgent;
+        if (!str_(s.qty)) throw err_(where + '（在庫分）：数量を入力してください');
+        dateOk(s.date, where + '（在庫分）');
+        r.stock = { qty: str_(s.qty), date: urgent ? '' : str_(s.date), urgent: urgent };
+        sheetRows.push([r.no, r.code, r.item, r.stock.qty, '', r.stock.date, '', '', '', '在庫', urgent ? '大至急' : '']);
+      }
+      (p.deliveries || []).slice(0, 3).forEach(function (d, k) {
+        if (!filled(d, subKeys)) return;
+        const w = where + '（納品分' + (k + 1) + '）', urgent = !!d.urgent;
+        if (!str_(d.qty)) throw err_(w + '：数量を入力してください');
+        dateOk(d.date, w);
+        const x = { qty: str_(d.qty), date: urgent ? '' : str_(d.date), slot: urgent ? '' : str_(d.slot), destId: d.destId, letter: letterOf(d.destId, w), urgent: urgent };
+        r.deliveries.push(x);
+        anyDelivery = true;
+        sheetRows.push([r.no, r.code, r.item, x.qty, '', x.date, x.slot, x.destId, x.letter, '納品', urgent ? '大至急' : '']);
+      });
+      if (!r.stock && !r.deliveries.length) throw err_(where + '：在庫分か納品分を入力してください');
+      return r;
+    });
+    snapBase.title = anyDelivery ? '仕掛依頼書　兼　注文書' : '仕掛依頼書';
+  }
   if (dests.length > 26) throw err_('納品先が多すぎます');
+  snapBase.dests = dests;
 
   const lock = LockService.getScriptLock();
   lock.waitLock(20000);
   try {
     const now = new Date();
     const id = nextId_(Utilities.formatDate(now, TZ, 'yyyyMMdd'));
-    const snap = {
-      id: id,
-      issueDate: o.issueDate,
-      supplier: { id: sup.id, name: sup.name, persons: sup.persons },
-      staff: stf,
-      company: { zip: m.settings.companyZip, address: m.settings.companyAddress, name: m.settings.companyName },
-      greetings: m.settings.greetings,
-      note: str_(o.note),
-      copyFrom: str_(o.copyFrom),
-      lines: lines.map(function (l, i) {
-        return {
-          no: i + 1, code: str_(l.code), item: str_(l.item), qty: str_(l.qty), remark: str_(l.remark),
-          date: str_(l.date), slot: str_(l.slot), destId: l.destId, letter: l.destId ? letters[l.destId] : '',
-          type: l.type, urgent: l.urgent,
-        };
-      }),
-      dests: dests,
-      savedAt: Utilities.formatDate(now, TZ, 'yyyy-MM-dd HH:mm:ss'),
-    };
-
-    getSheet_('headers').appendRow([
-      id, snap.issueDate, sup.id, sup.name, sup.persons.map(function (p) { return p + ' 様'; }).join('／'),
+    const snap = Object.assign({ id: id, savedAt: Utilities.formatDate(now, TZ, 'yyyy-MM-dd HH:mm:ss') }, snapBase);
+    const shH = getSheet_('headers');
+    ensureHeader_(shH, COLS.headers);
+    shH.appendRow([
+      id, snap.issueDate, sup.id, sup.name, sup.persons.map(function (x) { return x + ' 様'; }).join('／'),
       stf.id, [stf.dept, stf.name].filter(Boolean).join(' '), snap.note, snap.copyFrom, snap.savedAt, JSON.stringify(snap),
+      mode === 'make' ? '製造依頼' : '納品依頼',
     ]);
-    const lr = snap.lines.map(function (l) {
-      return [id, l.no, l.code, l.item, l.qty, l.remark, l.date, l.slot, l.destId, l.letter,
-        l.type === 'stock' ? '在庫希望' : '納品希望', l.urgent ? '大至急' : ''];
-    });
+    const lr = sheetRows.map(function (r) { return [id].concat(r); });
     const shL = getSheet_('lines');
     ensureHeader_(shL, COLS.lines);
     shL.getRange(shL.getLastRow() + 1, 1, lr.length, lr[0].length).setValues(lr);
@@ -329,10 +363,6 @@ function saveOrder_(o) {
   } finally {
     lock.releaseLock();
   }
-}
-
-function lineFilled_(l) {
-  return !!l.urgent || ['code', 'item', 'qty', 'remark', 'date', 'slot', 'destId'].some(function (k) { return str_(l[k]) !== ''; });
 }
 
 // 見出しが足りない列（後から追加した列）を補う
@@ -381,6 +411,7 @@ function searchHistory_(p) {
       id: str_(h['内部ID']), issueDate: dateStr_(h['発行日']), supplierName: str_(h['仕入先名']),
       staff: str_(h['発注担当']), firstItem: ls.length ? str_(ls[0]['品名']).split('\n')[0] : '',
       lineCount: ls.length, savedAt: str_(h['保存日時']), copyFrom: str_(h['コピー元ID']),
+      kind: str_(h['種別']) || '納品依頼',
     };
   });
   list.sort(function (a, b) { return a.id < b.id ? 1 : -1; });
@@ -495,8 +526,12 @@ function importProductsApi_(p) {
 /* ===================== マスタ管理（画面から編集） ===================== */
 
 const MASTER_DEF = {
-  suppliers: { prefix: 'S', fields: { id: '仕入先ID', label: '表示名', name: '会社名', p1: '宛先担当者1', p2: '宛先担当者2', p3: '宛先担当者3' },
-    required: function (r) { return r.name ? '' : '会社名を入力してください'; }, text: [] },
+  suppliers: { prefix: 'S', fields: { id: '仕入先ID', code: '仕入先コード', label: '表示名', name: '会社名', p1: '宛先担当者1', p2: '宛先担当者2', p3: '宛先担当者3' },
+    required: function (r) {
+      if (!r.name) return '会社名を入力してください';
+      if (r.code && !/^\d+$/.test(r.code)) return '仕入先コードは数字のみで入力してください';
+      return '';
+    }, text: ['仕入先コード'] },
   staff: { prefix: 'T', fields: { id: '担当ID', dept: '部署', name: '氏名', tel: 'TEL', fax: 'FAX' },
     required: function (r) { return r.name ? '' : '氏名を入力してください'; }, text: ['TEL', 'FAX'] },
   dests: { prefix: 'D', fields: { id: '納品先ID', label: '表示名', zip: '郵便番号', address: '住所', company: '会社名', dept: '部署', person: '担当者', tel: 'TEL', fax: 'FAX' },
@@ -522,6 +557,7 @@ function def_(kind) {
 // シートを読み、見出し→列番号の対応と行データを返す
 function sheetTable_(kind) {
   const sh = getSheet_(kind);
+  ensureHeader_(sh, COLS[kind]);
   const v = sh.getDataRange().getValues();
   const head = v[0].map(function (x) { return String(x).trim(); });
   const idx = {};
@@ -553,6 +589,7 @@ function saveMaster_(kind, row) {
   const d = def_(kind), t = sheetTable_(kind);
   const r = {};
   Object.keys(d.fields).forEach(function (k) { r[k] = String(row[k] === undefined ? '' : row[k]).replace(/\s+$/g, '').trim(); });
+  if (r.code !== undefined) r.code = r.code.normalize('NFKC').replace(/\s/g, '');
   const msg = d.required(r);
   if (msg) throw err_(msg);
   const idCol = t.idx[d.fields.id];
