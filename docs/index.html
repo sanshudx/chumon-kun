@@ -82,7 +82,9 @@ table.list tr.off td{color:#aeaeb2}
 .qhint .link{border:0;background:none;color:var(--blue);padding:0;cursor:pointer;font-size:12px;text-decoration:underline;text-align:left;line-height:1.6}
 .infobtn{border:0;background:none;color:var(--sub);cursor:pointer;padding:0;display:inline-flex}
 .infobtn:hover{color:var(--blue)}
-.infobox{background:#f5f5f7;border-radius:10px;padding:10px 12px;font-size:13px;color:var(--text);margin:0 0 12px}
+.tip{position:relative;display:inline-flex}
+.tipbox{display:none;position:absolute;left:0;top:calc(100% + 6px);z-index:30;width:420px;background:#1d1d1f;color:#fff;font-size:12px;font-weight:400;line-height:1.6;padding:10px 12px;border-radius:10px}
+.tip:hover .tipbox,.tip:focus-within .tipbox{display:block}
 #psRows input{height:32px}
 .psstat{font-size:11px;color:var(--sub)}
 .psstat.ok{color:#1b7f2a}
@@ -322,8 +324,7 @@ table.po td.c-date,table.po td.c-qty{text-align:center}
         <p id="pmCurrent">読み込み中…</p>
       </div>
       <div class="card">
-        <h2 style="display:flex;align-items:center;gap:6px">商品マスタの取り込み <button type="button" class="infobtn" id="pmInfoBtn" aria-label="説明を表示" aria-expanded="false"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg></button></h2>
-        <p class="infobox hidden" id="pmInfo">カクテルから出力した単価マスタ（xlsx）を選んでください。1枚目のシートの「商品コード」「商品名１」列を読み込み、現在の商品マスタを丸ごと置き換えます。半角カナは全角に変換します。基本発注量は別に保存しているので、取り込み直しても消えません。</p>
+        <h2 style="display:flex;align-items:center;gap:6px">商品マスタの取り込み <span class="tip"><button type="button" class="infobtn" id="pmInfoBtn" aria-label="説明" aria-describedby="pmInfo"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg></button><span class="tipbox" id="pmInfo" role="tooltip">カクテルから出力した単価マスタ（xlsx）を選んでください。1枚目のシートの「商品コード」「商品名１」列を読み込み、現在の商品マスタを丸ごと置き換えます。半角カナは全角に変換します。基本発注量は別に保存しているので、取り込み直しても消えません。</span></span></h2>
         <input type="file" id="pmFile" accept=".xlsx,.xls" style="width:auto;border:0;padding:0">
         <div id="pmPreview" class="hidden" style="margin-top:16px">
           <p id="pmSummary"></p>
@@ -978,7 +979,7 @@ function lookupQty(tr, code, fill) {
   qh.append('基本：' + (basic || '登録なし'));
   if (basic && cur !== basic) {
     qh.append('　');
-    const b = h('button', 'link', 'この数量にする'); b.type = 'button';
+    const b = h('button', 'link', '基本で上書きする'); b.type = 'button';
     b.onclick = () => { qEl.value = basic; tr.dataset.autoQty = basic; lookupRow(tr, false); };
     qh.appendChild(b);
   }
@@ -1781,7 +1782,7 @@ $('hStaffAll').onclick = () => setAllStaff(true);
 $('hStaffNone').onclick = () => setAllStaff(false);
 $('pmFile').addEventListener('change', e => parseProductFile(e.target.files[0]));
 $('psQuery').addEventListener('input', () => { clearTimeout(psTimer); psTimer = setTimeout(searchProducts, 250); });
-$('pmInfoBtn').onclick = () => { const box = $('pmInfo'); box.classList.toggle('hidden'); $('pmInfoBtn').setAttribute('aria-expanded', !box.classList.contains('hidden')); };
+
 document.querySelectorAll('#mSeg button').forEach(b => b.onclick = () => { mKind = b.dataset.m; renderAdmin(); });
 $('mShowOff').addEventListener('change', renderAdmin);
 $('btnMAdd').onclick = () => openEdit(null);
