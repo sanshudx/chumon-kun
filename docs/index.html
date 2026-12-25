@@ -103,6 +103,8 @@ table.list tr.off td{color:#aeaeb2}
 .combo-list li.act{background:#eaf3ff}
 .combo-list li.sel{font-weight:600}
 .combo-list li.none{color:var(--sub);cursor:default}
+.combo-list.sug{position:absolute;right:auto;width:460px;max-height:360px}
+.combo-list li .sub2 .x{color:#b25000;margin-left:8px}
 .mode-pick{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:20px}
 .mode-pick button{display:flex;align-items:center;gap:12px;padding:16px 20px;border:2px solid var(--line);border-radius:14px;background:#fff;cursor:pointer;font-size:16px;font-weight:600;color:var(--text);text-align:left}
 .mode-pick button:hover{border-color:#a1a1a6}
@@ -381,6 +383,7 @@ table.po td.c-date,table.po td.c-qty{text-align:center}
   <div id="pages"></div>
 </div>
 <div id="measure"></div>
+<ul class="combo-list sug hidden" id="itemSug" role="listbox"></ul>
 
 <!-- パスコード -->
 <div class="overlay hidden" id="login">
@@ -810,6 +813,78 @@ async function refreshMasters() {
   } catch (e) {}
 }
 
+/* ----- 品名からの候補表示（選ぶと商品コード・品名・基本発注量を入力） ----- */
+const SUG_MIN = 2, SUG_MAX = 20;
+let sugIndex = null, sugIndexOf = null, sugItems = [], sugAct = -1, sugBox = null, sugEl = null;
+// 全角半角・大文字小文字・ひらがな/カタカナの違いを無視して照合する
+const sugNorm = v => (v || '').normalize('NFKC').toLowerCase().replace(/[\u3041-\u3096]/g, c => String.fromCharCode(c.charCodeAt(0) + 0x60)).replace(/\s+/g, '');
+function sugGetIndex() {
+  if (!P) return null;
+  if (sugIndexOf !== P) { sugIndex = Object.keys(P).map(code => [code, P[code][0] || '', sugNorm(P[code][0])]); sugIndexOf = P; }
+  return sugIndex;
+}
+function attachItemSuggest(box, item) {
+  const run = () => sugOpen(box, item);
+  item.addEventListener('input', e => { if (!e.isComposing) run(); });
+  item.addEventListener('compositionend', run);
+  item.addEventListener('keydown', e => {
+    if ($('itemSug').classList.contains('hidden') || sugEl !== item) return;
+    if (e.key === 'ArrowDown') { e.preventDefault(); sugAct = Math.min(sugAct + 1, sugItems.length - 1); sugHighlight(); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); sugAct = Math.max(sugAct - 1, 0); sugHighlight(); }
+    else if (e.key === 'Enter' && sugItems[sugAct]) { e.preventDefault(); sugPick(sugItems[sugAct]); }
+    else if (e.key === 'Escape') { e.preventDefault(); sugClose(); }
+  });
+  item.addEventListener('blur', () => setTimeout(() => { if (sugEl === item) sugClose(); }, 120));
+}
+function sugOpen(box, item) {
+  const idx = sugGetIndex();
+  const q = sugNorm(item.value);
+  if (!idx || q.length < SUG_MIN) return sugClose();
+  const starts = [], contains = [];
+  for (const r of idx) {
+    const pos = r[2].indexOf(q);
+    if (pos === 0) starts.push(r); else if (pos > 0) contains.push(r);
+    if (starts.length >= SUG_MAX) break;
+  }
+  sugItems = starts.concat(contains).slice(0, SUG_MAX);
+  sugBox = box; sugEl = item;
+  const ul = $('itemSug'); ul.innerHTML = '';
+  if (!sugItems.length) ul.appendChild(h('li', 'none', '該当する商品がありません（品名はそのまま手入力できます）'));
+  sugItems.forEach((r, i) => {
+    const li = h('li', null, r[1]); li.setAttribute('role', 'option');
+    const sub = h('span', 'sub2', r[0]);
+    const basic = M && M.basics && M.basics[r[0]];
+    sub.append('　基本：' + (basic || '登録なし'));
+    if (r[1].startsWith('×')) sub.appendChild(h('span', 'x', '終売の可能性'));
+    li.appendChild(sub);
+    li.addEventListener('mousedown', e => { e.preventDefault(); sugPick(r); });
+    li.addEventListener('mousemove', () => { if (sugAct !== i) { sugAct = i; sugHighlight(); } });
+    ul.appendChild(li);
+  });
+  sugAct = sugItems.length ? 0 : -1;
+  const rc = item.getBoundingClientRect();
+  ul.style.left = (rc.left + window.scrollX) + 'px';
+  ul.style.top = (rc.bottom + window.scrollY + 4) + 'px';
+  ul.style.width = Math.max(rc.width, 460) + 'px';
+  ul.classList.remove('hidden');
+  sugHighlight();
+}
+function sugHighlight() {
+  [...$('itemSug').children].forEach((li, i) => li.classList.toggle('act', i === sugAct));
+  const a = $('itemSug').children[sugAct]; if (a) a.scrollIntoView({ block: 'nearest' });
+}
+function sugClose() { $('itemSug').classList.add('hidden'); sugItems = []; sugEl = null; }
+function sugPick(r) {
+  const box = sugBox, item = sugEl;
+  sugClose();
+  if (!box) return;
+  box.querySelector('[data-k="code"]').value = r[0];
+  item.value = r[1]; box.dataset.auto = r[1];
+  lookupRow(box, true);   // 数量（製造数）は商品コード入力時と同じルールで基本発注量を入れる
+  item.focus();
+}
+window.addEventListener('resize', sugClose);
+
 /* ----- 商品の検索・基本発注量（一覧で直接編集） ----- */
 let psTimer = null;
 function searchProducts() {
@@ -1085,6 +1160,7 @@ function attachLookup(box) {
   code.addEventListener('keydown', ev => { if (ev.key === 'Enter') { ev.preventDefault(); lookupRow(box); } });
   item.addEventListener('input', () => lookupRow(box, false));
   box.querySelector('[data-k="qty"]').addEventListener('input', () => lookupRow(box, false));
+  attachItemSuggest(box, item);
 }
 
 // 納品依頼：1行1商品
