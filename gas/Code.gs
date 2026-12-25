@@ -8,6 +8,7 @@
  * GET  ?action=order&token=...&id=...
  * GET  ?action=products&token=...        … 商品マスタ（品名自動入力用）
  * POST payload={"action":"importProducts","token":"...","fileName":"...","items":[[code,name],...]}
+ * POST payload={"action":"setBasic","token":"...","code":"...","qty":"..."}   … 基本発注量（qty空で削除）
  * GET  ?action=adminMasters&token=...    … マスタ管理用（無効を含む全件・設定）
  * POST payload={"action":"saveMaster","kind":"suppliers|staff|dests","row":{...}}   … 追加（id空）／更新
  * POST payload={"action":"setActive","kind":"...","id":"...","active":true|false}
@@ -29,6 +30,7 @@ const SH = {
   headers: '注文ヘッダ',
   lines: '注文明細',
   products: '商品マスタ',
+  basics: '基本発注量',
 };
 
 const COLS = {
@@ -39,6 +41,7 @@ const COLS = {
   headers: ['内部ID', '発行日', '仕入先ID', '仕入先名', '宛先担当者', '発注担当ID', '発注担当', '特記事項', 'コピー元ID', '保存日時', '印刷スナップショット', '種別'],
   lines: ['内部ID', '行No', '商品コード', '品名', '数量', '備考', '納品希望日', '時間帯', '納品先ID', '納品先記号', '区分', '大至急'],
   products: ['商品コード', '商品名'],
+  basics: ['商品コード', '基本発注量', '更新日時'],
 };
 
 const MAX_LINES = 5;
@@ -129,6 +132,7 @@ function doPost(e) {
     switch (p.action) {
       case 'save': return saveOrder_(p.order || {});
       case 'importProducts': return importProductsApi_(p);
+      case 'setBasic': return withLock_(function () { return setBasic_(p.code, p.qty); });
       case 'saveMaster': return withLock_(function () { saveMaster_(p.kind, p.row || {}); return adminMasters_(); });
       case 'setActive': return withLock_(function () { setActive_(p.kind, p.id, !!p.active); return adminMasters_(); });
       case 'reorder': return withLock_(function () { reorder_(p.kind, p.ids || []); return adminMasters_(); });
@@ -209,6 +213,7 @@ function getMasters_() {
     dests: active_(rows_('dests')).map(destObj_),
     productsVersion: productsVersion_(),
     productsInfo: productsInfo_(),
+    basics: basics_(),
   };
 }
 
@@ -701,4 +706,49 @@ function changePasscode_(current, next) {
   sh.getRange(i + 1, 2).setNumberFormat('@').setValue(next);
   SpreadsheetApp.flush();
   return auth_(next);   // この画面用の新しいトークン（他のPCは再ログインが必要）
+}
+
+/* ===================== 基本発注量（商品マスタとは別シートなので、商品マスタを取り込み直しても残る） ===================== */
+
+function basicsSheet_() {
+  const ss = getSS_();
+  let sh = ss.getSheetByName(SH.basics);
+  if (!sh) {
+    sh = ss.insertSheet(SH.basics);
+    sh.getRange(1, 1, 1, COLS.basics.length).setValues([COLS.basics]).setFontWeight('bold').setBackground('#f0efec');
+    sh.setFrozenRows(1);
+    sh.getRange(1, 1, sh.getMaxRows(), 2).setNumberFormat('@');
+  }
+  return sh;
+}
+
+function basics_() {
+  const sh = getSS_().getSheetByName(SH.basics);
+  const out = {};
+  if (!sh || sh.getLastRow() < 2) return out;
+  sh.getRange(2, 1, sh.getLastRow() - 1, 2).getValues().forEach(function (r) {
+    const c = str_(r[0]), q = str_(r[1]);
+    if (c && q) out[c] = q;
+  });
+  return out;
+}
+
+function setBasic_(code, qty) {
+  code = String(code || '').normalize('NFKC').replace(/\s/g, '');
+  qty = String(qty || '').trim();
+  if (!code) throw err_('商品コードがありません');
+  const sh = basicsSheet_();
+  const n = sh.getLastRow();
+  let row = -1;
+  if (n > 1) {
+    const v = sh.getRange(2, 1, n - 1, 1).getValues();
+    for (let i = 0; i < v.length; i++) if (str_(v[i][0]) === code) { row = i + 2; break; }
+  }
+  if (!qty) { if (row > 0) sh.deleteRow(row); }
+  else {
+    if (row < 0) row = n + 1;
+    sh.getRange(row, 1, 1, 2).setNumberFormat('@');
+    sh.getRange(row, 1, 1, 3).setValues([[code, qty, nowStr_()]]);
+  }
+  return { code: code, qty: qty, basics: basics_() };
 }

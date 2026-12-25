@@ -77,6 +77,16 @@ table.list tr.off td{color:#aeaeb2}
 .modal .grid{grid-template-columns:1fr 1fr}
 .modal .full{grid-column:1/-1}
 .req{color:var(--red);margin-left:2px}
+.autofill{background:#eaf3ff!important;border-color:#b5d4f4!important}
+.qhint{font-size:12px;margin-top:4px;line-height:1.6;color:var(--sub)}
+.qhint .link{border:0;background:none;color:var(--blue);padding:0;cursor:pointer;font-size:12px;text-decoration:underline;text-align:left;line-height:1.6}
+.infobtn{border:0;background:none;color:var(--sub);cursor:pointer;padding:0;display:inline-flex}
+.infobtn:hover{color:var(--blue)}
+.infobox{background:#f5f5f7;border-radius:10px;padding:10px 12px;font-size:13px;color:var(--text);margin:0 0 12px}
+#psRows input{height:32px}
+.psstat{font-size:11px;color:var(--sub)}
+.psstat.ok{color:#1b7f2a}
+.psstat.ng{color:var(--red)}
 .datepick{position:relative}
 .datepick-btn{width:100%;display:flex;align-items:center;justify-content:space-between;gap:8px;border:1px solid var(--line);border-radius:10px;padding:8px 10px;background:#fff;cursor:pointer;font-size:14px;color:var(--text);text-align:left}
 .datepick-btn:hover{border-color:#a1a1a6}
@@ -312,14 +322,23 @@ table.po td.c-date,table.po td.c-qty{text-align:center}
         <p id="pmCurrent">読み込み中…</p>
       </div>
       <div class="card">
-        <h2>商品マスタの取り込み</h2>
-        <p class="muted">カクテルから出力した単価マスタ（xlsx）を選んでください。1枚目のシートの「商品コード」「商品名１」列を読み込み、現在の商品マスタを丸ごと置き換えます。半角カナは全角に変換します。</p>
+        <h2 style="display:flex;align-items:center;gap:6px">商品マスタの取り込み <button type="button" class="infobtn" id="pmInfoBtn" aria-label="説明を表示" aria-expanded="false"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg></button></h2>
+        <p class="infobox hidden" id="pmInfo">カクテルから出力した単価マスタ（xlsx）を選んでください。1枚目のシートの「商品コード」「商品名１」列を読み込み、現在の商品マスタを丸ごと置き換えます。半角カナは全角に変換します。基本発注量は別に保存しているので、取り込み直しても消えません。</p>
         <input type="file" id="pmFile" accept=".xlsx,.xls" style="width:auto;border:0;padding:0">
         <div id="pmPreview" class="hidden" style="margin-top:16px">
           <p id="pmSummary"></p>
           <table class="list"><thead><tr><th>商品コード</th><th>商品名</th></tr></thead><tbody id="pmRows"></tbody></table>
           <div class="btns" style="margin-top:12px"><button class="btn primary" id="btnImport">この内容で取り込む</button></div>
         </div>
+      </div>
+      <div class="card">
+        <h2>商品の検索・基本発注量</h2>
+        <input id="psQuery" placeholder="商品コード・商品名で検索" autocomplete="off">
+        <p class="muted" id="psCount" style="margin:8px 0 0"></p>
+        <table class="list" id="psTable" style="margin-top:8px">
+          <thead><tr><th style="width:110px">商品コード</th><th>商品名</th><th style="width:220px">基本発注量</th><th style="width:80px"></th></tr></thead>
+          <tbody id="psRows"></tbody>
+        </table>
       </div>
     </div>
 
@@ -495,6 +514,7 @@ const mockDb = {
   },
   orders: [],
   pv: 'mock1',
+  basics: { '7379111': '40,000枚', '7379077': '40,000枚', '9232491': '1ロット' },
   pinfo: { count: 5, file: 'モック', at: '2026-12-24 12:00' },
   products: [
     ['1101061', 'バラ  献上煎餅'],
@@ -552,7 +572,11 @@ async function mockApi(action, p) {
     mockDb.passcode = p.next; return { ok: true, token: 'mock2', exp: Date.now() + 30 * 864e5 };
   }
   if (action === 'auth') return { ok: true, token: 'mock', exp: Date.now() + 30 * 864e5 };
-  if (action === 'masters') return Object.assign({ ok: true, productsVersion: mockDb.pv, productsInfo: mockDb.pinfo }, mockMasters());
+  if (action === 'masters') return Object.assign({ ok: true, productsVersion: mockDb.pv, productsInfo: mockDb.pinfo, basics: Object.assign({}, mockDb.basics) }, mockMasters());
+  if (action === 'setBasic') {
+    if (p.qty) mockDb.basics[p.code] = p.qty; else delete mockDb.basics[p.code];
+    return { ok: true, code: p.code, qty: p.qty, basics: Object.assign({}, mockDb.basics) };
+  }
   if (action === 'products') return { ok: true, version: mockDb.pv, items: mockDb.products };
   if (action === 'importProducts') {
     mockDb.products = p.items; mockDb.pv = 'v' + Date.now();
@@ -613,7 +637,7 @@ async function doLogin() {
 }
 async function loadMasters() {
   const r = await call(() => apiGet('masters'));
-  M = { settings: r.settings, suppliers: r.suppliers, staff: r.staff, dests: r.dests };
+  M = { settings: r.settings, suppliers: r.suppliers, staff: r.staff, dests: r.dests, basics: r.basics || {} };
   renderMasters();
   renderProductsInfo(r.productsInfo);
   loadProducts(r.productsVersion || '');
@@ -780,9 +804,53 @@ async function changePasscode() {
 async function refreshMasters() {
   try {
     const r = await apiGet('masters');
-    M = { settings: r.settings, suppliers: r.suppliers, staff: r.staff, dests: r.dests };
+    M = { settings: r.settings, suppliers: r.suppliers, staff: r.staff, dests: r.dests, basics: r.basics || {} };
     renderMasters();
   } catch (e) {}
+}
+
+/* ----- 商品の検索・基本発注量（一覧で直接編集） ----- */
+let psTimer = null;
+function searchProducts() {
+  const q = $('psQuery').value.trim().normalize('NFKC').toLowerCase();
+  const tb = $('psRows'); tb.innerHTML = '';
+  if (!q) { $('psCount').textContent = ''; return; }
+  if (!P) { $('psCount').textContent = '商品マスタを読み込み中です'; return; }
+  const LIMIT = 100;
+  const hits = [];
+  const seen = new Set();
+  for (const code in P) {
+    const name = P[code][0] || '';
+    if (code.toLowerCase().includes(q) || name.normalize('NFKC').toLowerCase().includes(q)) { hits.push([code, name, true]); seen.add(code); }
+  }
+  Object.keys(M.basics || {}).forEach(code => { if (!seen.has(code) && !P[code] && code.toLowerCase().includes(q)) hits.push([code, '', false]); });
+  hits.sort((a, b) => a[0] < b[0] ? -1 : 1);
+  $('psCount').textContent = hits.length > LIMIT ? `${hits.length.toLocaleString()}件中、先頭${LIMIT}件を表示（条件を絞ってください）` : `${hits.length}件`;
+  hits.slice(0, LIMIT).forEach(([code, name, inMaster]) => {
+    const tr = h('tr');
+    tr.appendChild(h('td', null, code));
+    const tdN = h('td'); if (inMaster) tdN.textContent = name; else tdN.appendChild(h('span', 'tag', '商品マスタになし')); tr.appendChild(tdN);
+    const tdQ = h('td');
+    const inp = document.createElement('input'); inp.value = (M.basics || {})[code] || ''; inp.placeholder = '未登録';
+    tdQ.appendChild(inp); tr.appendChild(tdQ);
+    const st = h('td', 'psstat'); tr.appendChild(st);
+    const save = async () => {
+      const v = inp.value.trim();
+      if (v === ((M.basics || {})[code] || '')) return;
+      st.className = 'psstat'; st.textContent = '保存中…';
+      try {
+        const r = await apiPost('setBasic', { code, qty: v });
+        M.basics = r.basics; st.className = 'psstat ok'; st.textContent = v ? '保存しました' : '削除しました';
+        lookupAll(false);
+      } catch (e) {
+        if (e instanceof AuthError) { store.del(TOKEN_KEY); showLogin(e.message); }
+        st.className = 'psstat ng'; st.textContent = '保存できませんでした';
+      }
+    };
+    inp.addEventListener('change', save);
+    inp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); inp.blur(); } });
+    tb.appendChild(tr);
+  });
 }
 
 /* ----- 商品マスタの取り込み（画面から） ----- */
@@ -850,26 +918,33 @@ const normCode = v => (v || '').normalize('NFKC').replace(/\s/g, '');
 // fill=false：品名入力中はヒントの更新だけ（品名は書き換えない）
 function lookupRow(tr, fill = true) {
   const codeEl = tr.querySelector('[data-k="code"]');
+  const code = normCode(codeEl.value);
+  if (codeEl.value !== code) codeEl.value = code;
+  lookupItem(tr, code, fill);
+  lookupQty(tr, code, fill);
+}
+function lookupItem(tr, code, fill) {
   const itemEl = tr.querySelector('[data-k="item"]');
   const hint = tr.querySelector('.ihint');
   hint.innerHTML = '';
-  const code = normCode(codeEl.value);
-  if (codeEl.value !== code) codeEl.value = code;
+  const done = () => {
+    itemEl.classList.toggle('autofill', !!tr.dataset.auto && itemEl.value === tr.dataset.auto);
+    if (itemEl.classList.contains('auto')) autosize(itemEl);
+  };
   const auto = tr.dataset.auto || '';
   const isAuto = auto !== '' && itemEl.value === auto;   // 自動入力のまま手を加えていない
   if (!code || !P) {
     if (fill && !code && isAuto) { itemEl.value = ''; tr.dataset.auto = ''; }
-    return;
+    return done();
   }
   const hit = P[code];
   if (!hit) {
     if (fill && isAuto) { itemEl.value = ''; tr.dataset.auto = ''; }
     hint.textContent = 'マスタに該当なし（品名を手入力してください）';
-    return;
+    return done();
   }
   const name = hit[0];
   if (fill && (itemEl.value.trim() === '' || isAuto)) { itemEl.value = name; tr.dataset.auto = name; }
-  if (itemEl.classList.contains('auto')) autosize(itemEl);
   if (itemEl.value !== name) {
     hint.append('マスタ：' + name + '　');
     const b = h('button', 'link', 'この商品名で置き換える');
@@ -881,7 +956,49 @@ function lookupRow(tr, fill = true) {
     if (hint.childNodes.length) hint.appendChild(h('br'));
     hint.appendChild(h('span', 'warn', '×付きの商品です（終売の可能性があります）'));
   }
+  done();
 }
+// 数量（仕掛依頼は製造数）：基本発注量の自動入力と、置き換え・登録のリンク
+function lookupQty(tr, code, fill) {
+  const qEl = tr.querySelector('[data-k="qty"]');
+  const qh = tr.querySelector('.qhint');
+  if (!qEl || !qh) return;
+  qh.innerHTML = '';
+  const auto = tr.dataset.autoQty || '';
+  const isAuto = auto !== '' && qEl.value === auto;
+  const basic = (code && M && M.basics && M.basics[code]) || '';
+  if (fill) {
+    if (basic && (qEl.value.trim() === '' || isAuto)) { qEl.value = basic; tr.dataset.autoQty = basic; }
+    else if (!basic && isAuto) { qEl.value = ''; tr.dataset.autoQty = ''; }
+  }
+  qEl.classList.toggle('autofill', !!tr.dataset.autoQty && qEl.value === tr.dataset.autoQty);
+  if (qEl.classList.contains('auto')) autosize(qEl);
+  if (!code) return;
+  const cur = qEl.value.trim();
+  qh.append('基本：' + (basic || '登録なし'));
+  if (basic && cur !== basic) {
+    qh.append('　');
+    const b = h('button', 'link', 'この数量にする'); b.type = 'button';
+    b.onclick = () => { qEl.value = basic; tr.dataset.autoQty = basic; lookupRow(tr, false); };
+    qh.appendChild(b);
+  }
+  if (cur && cur !== basic) {
+    qh.appendChild(h('br'));
+    const r = h('button', 'link', `${cur}を基本として登録`); r.type = 'button';
+    r.onclick = () => registerBasic(code, cur);
+    qh.appendChild(r);
+  }
+}
+async function registerBasic(code, qty) {
+  const name = P && P[code] ? P[code][0] : '';
+  const old = M.basics[code];
+  if (!confirm(`商品コード ${code}${name ? '（' + name + '）' : ''} の基本発注量を\n${old ? '「' + old + '」から' : ''}「${qty}」に${old ? '変更' : '登録'}します。よろしいですか？`)) return;
+  let r; try { r = await call(() => apiPost('setBasic', { code, qty })); } catch (e) { return; }
+  M.basics = r.basics;
+  lookupAll(false);
+  toast('基本発注量を登録しました');
+}
+
 function opt(sel, list, labelFn, empty) {
   const cur = sel.value;
   sel.innerHTML = '';
@@ -966,6 +1083,7 @@ function attachLookup(box) {
   code.addEventListener('change', () => lookupRow(box));
   code.addEventListener('keydown', ev => { if (ev.key === 'Enter') { ev.preventDefault(); lookupRow(box); } });
   item.addEventListener('input', () => lookupRow(box, false));
+  box.querySelector('[data-k="qty"]').addEventListener('input', () => lookupRow(box, false));
 }
 
 // 納品依頼：1行1商品
@@ -977,7 +1095,8 @@ function buildLineRows() {
     const add = el => { const td = h('td'); td.appendChild(el); tr.appendChild(td); return td; };
     add(mkInput('input', 'code'));
     const tdItem = add(mkInput('textarea', 'item')); tdItem.appendChild(h('div', 'ihint'));
-    add(mkInput('textarea', 'qty')); add(mkInput('textarea', 'remark'));
+    const tdQty = add(mkInput('textarea', 'qty')); tdQty.appendChild(h('div', 'qhint'));
+    add(mkInput('textarea', 'remark'));
     add(dateBox()); add(mkInput('input', 'slot')); add(mkInput('select', 'destId'));
     attachLookup(tr);
     tb.appendChild(tr);
@@ -996,7 +1115,7 @@ function addProduct() {
   pr.appendChild(h('div', 'no', ''));
   pr.appendChild(field('商品コード', mkInput('input', 'code')));
   const fi = field('品名', mkInput('textarea', 'item'), true); fi.appendChild(h('div', 'ihint')); pr.appendChild(fi);
-  pr.appendChild(field('製造数', mkInput('textarea', 'qty', '例：2ロット（40,000枚）'), true));
+  const fq = field('製造数', mkInput('textarea', 'qty', '例：2ロット（40,000枚）'), true); fq.appendChild(h('div', 'qhint')); pr.appendChild(fq);
   pr.appendChild(field('備考', mkInput('textarea', 'remark')));
   b.appendChild(pr);
   const del = h('button', 'pdel', 'この商品を削除'); del.type = 'button';
@@ -1047,7 +1166,7 @@ function renumberDeliv(b) {
   ds.forEach((d, i) => { d.querySelector('.sublbl').textContent = '納品分' + (i + 1); });
   b.querySelector('.addDeliv').classList.toggle('hidden', ds.length >= MAX_DELIV);
 }
-function lookupAll() { [...$('lines').children, ...document.querySelectorAll('.pblock')].forEach(c => lookupRow(c)); }
+function lookupAll(fill = true) { [...$('lines').children, ...document.querySelectorAll('.pblock')].forEach(c => lookupRow(c, fill)); }
 
 function vals(scope) {
   const o = {};
@@ -1661,6 +1780,8 @@ document.querySelectorAll('#modeSeg button').forEach(b => b.onclick = () => setM
 $('hStaffAll').onclick = () => setAllStaff(true);
 $('hStaffNone').onclick = () => setAllStaff(false);
 $('pmFile').addEventListener('change', e => parseProductFile(e.target.files[0]));
+$('psQuery').addEventListener('input', () => { clearTimeout(psTimer); psTimer = setTimeout(searchProducts, 250); });
+$('pmInfoBtn').onclick = () => { const box = $('pmInfo'); box.classList.toggle('hidden'); $('pmInfoBtn').setAttribute('aria-expanded', !box.classList.contains('hidden')); };
 document.querySelectorAll('#mSeg button').forEach(b => b.onclick = () => { mKind = b.dataset.m; renderAdmin(); });
 $('mShowOff').addEventListener('change', renderAdmin);
 $('btnMAdd').onclick = () => openEdit(null);
